@@ -1,6 +1,6 @@
 #!/bin/sh
-# scripts/package.sh [TARGET...]: builds Gizcraft for each target, assembles its app folder in
-# dist/gizcraft-TARGET and writes its .gzl to dist/. With no target it builds the Gizlet OS
+# scripts/package.sh [TARGET...]: builds Rustcraft for each target, assembles its app folder in
+# dist/rustcraft-TARGET and writes its .gzl to dist/. With no target it builds the Gizlet OS
 # package, aarch64-unknown-linux-gnu.
 #
 # Every target needs Python 3.11+: set PYTHON when `python3` is older or missing.
@@ -48,7 +48,7 @@ crate_dir() {
 }
 
 for target in "$@"; do
-    exe=gizcraft
+    exe=rustcraft
     if [ "$target" = aarch64-unknown-linux-gnu ]; then
         # bindgen reads raylib.h for the device: give it zig's glibc headers.
         zig_lib=$(zig env | sed -n -e 's/.*\.lib_dir = "\(.*\)".*/\1/p' -e 's/.*"lib_dir": *"\([^"]*\)".*/\1/p')
@@ -60,24 +60,33 @@ for target in "$@"; do
             GIZLET_APP_VERSION="$version" \
             cargo build --release --locked --target "$target" --features gizlet-os
     else
-        case "$target" in *-windows-*) exe=gizcraft.exe ;; esac
+        case "$target" in *-windows-*) exe=rustcraft.exe ;; esac
         GIZLET_APP_VERSION="$version" cargo build --release --locked --target "$target"
     fi
 
-    out=dist/gizcraft-$target
+    out=dist/rustcraft-$target
     rm -rf "$out"
     mkdir -p "$out/bin" "$out/licenses"
     cp "$target_dir/$target/release/$exe" "$out/bin/$exe"
+    # Gizlet OS provides Gizlet Sans in the Runtime; the desktop packages carry it.
+    if [ "$target" != aarch64-unknown-linux-gnu ]; then
+        mkdir -p "$out/fonts"
+        cp assets/fonts/GizletSans-Regular.ttf assets/fonts/GizletSans-Bold.ttf assets/fonts/phosphor-icons.json "$out/fonts/"
+        cp assets/fonts/NOTICE.txt "$out/licenses/GizletSans-NOTICE.txt"
+        cp assets/fonts/Atkinson-OFL.txt assets/fonts/Noto-OFL.txt assets/fonts/Phosphor-MIT.txt "$out/licenses/"
+    fi
     if [ -d assets/audio ]; then
         mkdir -p "$out/assets"
         cp -R assets/audio "$out/assets/"
     fi
-    cp LICENSE "$out/licenses/gizcraft-MIT.txt"
-    [ ! -f assets/CREDITS.md ] || cp assets/CREDITS.md "$out/licenses/credits.md"
+    cp LICENSE "$out/licenses/rustcraft-MIT.txt"
+    cp assets/ASSETS.md "$out/licenses/assets.md"
     rayui_dir=$(crate_dir "$target" rayui)
     cp "$rayui_dir/LICENSE" "$out/licenses/rayui-MIT.txt"
     cp "$rayui_dir"/fonts/*.txt "$out/licenses/"
     input_dir=$(crate_dir "$target" gizlet-device-input)
     cp "$input_dir/LICENSE" "$out/licenses/gizlet-device-input-MIT.txt"
+    lz4_dir=$(crate_dir "$target" lz4_flex)
+    cp "$lz4_dir/LICENSE" "$out/licenses/lz4_flex-MIT.txt"
     "$python" scripts/pack.py "$out" "$target"
 done

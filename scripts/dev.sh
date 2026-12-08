@@ -13,7 +13,7 @@ case "$mode" in
     build) exec cargo build --locked "$@" ;;
     test) exec cargo test --locked "$@" ;;
     # The benchmark flight: a fixed seed and route, frame times printed at the end.
-    bench) GIZCRAFT_BENCH=1 exec cargo run --locked --release "$@" ;;
+    bench) RUSTCRAFT_BENCH=1 exec cargo run --locked --release "$@" ;;
     package) exec bash scripts/package.sh "$@" ;;
     *)
         printf '%s\n' 'Usage: scripts/dev.sh {run|build|test|bench|package} [arguments]' >&2

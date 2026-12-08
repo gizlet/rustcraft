@@ -1,6 +1,6 @@
-id = "io.gizlet.gizcraft"
+id = "io.gizlet.rustcraft"
 version = "1.0.0"
-name = "Gizcraft"
+name = "Rustcraft"
 kind = "app"
 category = "game"
 description = "An original block survival sandbox: explore an endless world, mine, craft, farm, build, and make it through the night."
@@ -9,6 +9,12 @@ color = "#2E2A4F"
 license = "MIT"
 runtime = 1
 icon = "assets/icon.png"
+cover = "store/cover.jpg"
+screenshots = ["store/play.png", "store/crafting.png", "store/world.png", "store/journal.png", "store/title.png"]
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
 
 [descriptions]
 zh-CN = "原创方块生存沙盒：在无限大的世界里探索、挖矿、合成、种田、盖房子，熬过每一个夜晚。"
@@ -16,27 +22,27 @@ zh-CN = "原创方块生存沙盒：在无限大的世界里探索、挖矿、�
 [[packages]]
 target = "aarch64-unknown-linux-gnu"
 tier = "lite"
-entry = "bin/gizcraft"
+entry = "bin/rustcraft"
 
 [[packages]]
 target = "aarch64-apple-darwin"
 tier = "full"
-entry = "bin/gizcraft"
+entry = "bin/rustcraft"
 
 [[packages]]
 target = "x86_64-apple-darwin"
 tier = "full"
-entry = "bin/gizcraft"
+entry = "bin/rustcraft"
 
 [[packages]]
 target = "x86_64-pc-windows-msvc"
 tier = "full"
-entry = "bin/gizcraft.exe"
+entry = "bin/rustcraft.exe"
 
 [[controls]]
 button = "dpad"
-action = "Move (left stick too); right stick looks around"
-actions = { zh-CN = "移动（左摇杆也行）；右摇杆转视角" }
+action = "Walk and turn; tap up twice to sprint"
+actions = { zh-CN = "前后走、左右转身；连按两下上冲刺" }
 
 [[controls]]
 button = "a"

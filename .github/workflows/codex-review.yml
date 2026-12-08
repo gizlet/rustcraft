@@ -45,7 +45,7 @@ jobs:
       pull_request_number: ${{ inputs.pull_request_number }}
       head_sha: ${{ inputs.head_sha }}
       review-instructions: >-
-        Gizcraft is an original block survival sandbox for Gizlet handhelds
+        Rustcraft is an original block survival sandbox for Gizlet handhelds
         (R36S and R36MAX2: RK3326, Mali-G31 through Panfrost, OpenGL ES 3.0,
         1 GB RAM, 640x480 and 1024x768) and macOS and Windows, in Rust +
         raylib with its own chunked voxel world, greedy meshing, lighting,

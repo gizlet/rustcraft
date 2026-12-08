@@ -14,7 +14,7 @@ if (!page || !out || !width || !height) {
 }
 const chrome = process.env.CHROME
   || (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
-const profile = mkdtempSync(join(tmpdir(), 'gizcraft-art-'));
+const profile = mkdtempSync(join(tmpdir(), 'rustcraft-art-'));
 const port = 9400 + Math.floor(Math.random() * 400);
 const proc = spawn(chrome, ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars',
   `--remote-debugging-port=${port}`, 'about:blank'], { stdio: 'ignore' });
