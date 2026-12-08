@@ -21,6 +21,7 @@ gizlet-os = ["raylib-sys/nobuild", "rayui/gizlet-os", "gizlet-device-input/evdev
 raylib-sys = "6.0"
 rayui = { git = "https://github.com/gizlet/rayui", tag = "v0.4.1" }
 gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v1.4.2", features = ["raylib"] }
+lz4_flex = "0.11"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

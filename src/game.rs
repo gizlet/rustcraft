@@ -1,0 +1,1263 @@
+//! One open world: its columns around the player, streaming them in and out,
+//! the player, creatures, block entities, liquids, the day and saving.
+
+use crate::content::{self, b, it, Shape};
+use crate::gen::{self, Biome};
+use crate::inv::{Inv, Stack};
+use crate::jobs::{Done, Job, Pool};
+use crate::math::{hash, v3, Rng, V3};
+use crate::mobs::{Entities, Event, Kind};
+use crate::player::Body;
+use crate::render::{Env, Renderer};
+use crate::save::{self, BlockEntity, ColumnExtra, Furnace, ItemSave, Mode, MobSave, WorldInfo, Writer};
+use crate::world::{split, Slot, World, H, LIMIT, SEA, W};
+use std::collections::{HashMap, HashSet};
+
+/// Seconds in a day.
+pub const DAY: f64 = 1200.0;
+/// Simulation steps per second.
+pub const TPS: f32 = 20.0;
+
+pub struct Player {
+    pub body: Body,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub health: f32,
+    pub hunger: f32,
+    pub exhaustion: f32,
+    pub oxygen: f32,
+    pub regen: f32,
+    pub starve: f32,
+    pub burn: f32,
+    pub hurt_cd: f32,
+    pub hurt_flash: f32,
+    pub inv: Inv,
+    pub sel: usize,
+    pub flying: bool,
+    pub sprinting: bool,
+    pub sneaking: bool,
+    pub third_person: bool,
+    pub breaking: Option<((i32, i32, i32), f32)>,
+    pub place_cd: f32,
+    pub attack_cd: f32,
+    pub eat_cd: f32,
+    pub bow: f32,
+    pub bed: Option<(i32, i32, i32)>,
+    pub milestones: u32,
+    pub biomes: u8,
+    pub kills: u8,
+    pub crystal_tools: u8,
+    pub dead: bool,
+    pub a_tap: f32,
+    pub drop_hold: f32,
+    pub swing: f32,
+    pub step_dist: f32,
+    pub stick_full: f32,
+    pub nights: u32,
+    pub name_shown: f32,
+}
+
+impl Player {
+    pub fn new(pos: V3) -> Player {
+        Player {
+            body: Body::new(pos, 0.3, 1.8),
+            yaw: 0.0,
+            pitch: -0.15,
+            health: 20.0,
+            hunger: 20.0,
+            exhaustion: 0.0,
+            oxygen: 10.0,
+            regen: 0.0,
+            starve: 0.0,
+            burn: 0.0,
+            hurt_cd: 0.0,
+            hurt_flash: 0.0,
+            inv: Inv::default(),
+            sel: 0,
+            flying: false,
+            sprinting: false,
+            sneaking: false,
+            third_person: false,
+            breaking: None,
+            place_cd: 0.0,
+            attack_cd: 0.0,
+            eat_cd: 0.0,
+            bow: 0.0,
+            bed: None,
+            milestones: 0,
+            biomes: 0,
+            kills: 0,
+            crystal_tools: 0,
+            dead: false,
+            a_tap: 9.0,
+            drop_hold: 0.0,
+            swing: 0.0,
+            step_dist: 0.0,
+            stick_full: 0.0,
+            nights: 0,
+            name_shown: 0.0,
+        }
+    }
+
+    pub fn eye(&self) -> V3 {
+        self.body.pos + v3(0.0, if self.sneaking && !self.flying { 1.45 } else { 1.62 }, 0.0)
+    }
+
+    pub fn forward(&self) -> V3 {
+        v3(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), -self.yaw.cos() * self.pitch.cos())
+    }
+
+    pub fn held(&self) -> Stack {
+        self.inv.slots[self.sel]
+    }
+
+    pub fn text(&self) -> String {
+        let p = self.body.pos;
+        let mut s = format!(
+            "pos {:.3} {:.3} {:.3}\nlook {:.4} {:.4}\nhealth {:.2}\nhunger {:.2}\nexhaustion {:.2}\noxygen {:.2}\nsel {}\nflying {}\nthird {}\nmilestones {}\nbiomes {}\nkills {}\ncrystal_tools {}\nnights {}\n",
+            p.x, p.y, p.z, self.yaw, self.pitch, self.health, self.hunger, self.exhaustion, self.oxygen, self.sel,
+            self.flying as u8, self.third_person as u8, self.milestones, self.biomes, self.kills, self.crystal_tools, self.nights
+        );
+        if let Some((x, y, z)) = self.bed {
+            s.push_str(&format!("bed {x} {y} {z}\n"));
+        }
+        for (i, st) in self.inv.slots.iter().enumerate() {
+            if !st.is_empty() {
+                s.push_str(&format!("slot {i} {} {} {}\n", st.id, st.n, st.dmg));
+            }
+        }
+        for (i, st) in self.inv.armor.iter().enumerate() {
+            if !st.is_empty() {
+                s.push_str(&format!("armor {i} {} {} {}\n", st.id, st.n, st.dmg));
+            }
+        }
+        s
+    }
+
+    pub fn parse(&mut self, text: &str) {
+        for line in text.lines() {
+            let mut w = line.split(' ');
+            let k = w.next().unwrap_or("");
+            let nums: Vec<f64> = w.filter_map(|v| v.parse().ok()).collect();
+            let n = |i: usize| nums.get(i).copied().unwrap_or(0.0);
+            match k {
+                "pos" if nums.len() == 3 => self.body.pos = v3(n(0) as f32, n(1) as f32, n(2) as f32),
+                "look" => {
+                    self.yaw = n(0) as f32;
+                    self.pitch = n(1) as f32;
+                }
+                "health" => self.health = (n(0) as f32).clamp(0.5, 20.0),
+                "hunger" => self.hunger = (n(0) as f32).clamp(0.0, 20.0),
+                "exhaustion" => self.exhaustion = n(0) as f32,
+                "oxygen" => self.oxygen = (n(0) as f32).clamp(0.0, 10.0),
+                "sel" => self.sel = (n(0) as usize).min(8),
+                "flying" => self.flying = n(0) != 0.0,
+                "third" => self.third_person = n(0) != 0.0,
+                "milestones" => self.milestones = n(0) as u32,
+                "biomes" => self.biomes = n(0) as u8,
+                "kills" => self.kills = n(0) as u8,
+                "crystal_tools" => self.crystal_tools = n(0) as u8,
+                "nights" => self.nights = n(0) as u32,
+                "bed" if nums.len() == 3 => self.bed = Some((n(0) as i32, n(1) as i32, n(2) as i32)),
+                "slot" | "armor" if nums.len() == 4 => {
+                    let st = Stack { id: n(1) as u16, n: n(2) as u8, dmg: n(3) as u16 };
+                    if content::item(st.id).is_none() {
+                        continue;
+                    }
+                    let i = n(0) as usize;
+                    if k == "slot" && i < self.inv.slots.len() {
+                        self.inv.slots[i] = st;
+                    } else if k == "armor" && i < 4 {
+                        self.inv.armor[i] = st;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+pub struct Toast {
+    pub title: String,
+    pub text: String,
+    pub icon: u16,
+    pub life: f32,
+}
+
+pub struct Game {
+    pub info: WorldInfo,
+    /// The title screen's world: nothing is saved and nobody plays.
+    pub preview: bool,
+    pub world: World,
+    pub ents: Entities,
+    pub bents: HashMap<(i32, i32, i32), BlockEntity>,
+    pub player: Player,
+    /// The GPU side; absent in headless tests.
+    pub renderer: Option<Renderer>,
+    pool: Pool,
+    writer: Option<Writer>,
+    loading: HashSet<(i32, i32)>,
+    building: HashMap<(i32, i32), u32>,
+    built: HashMap<(i32, i32), u32>,
+    urgent: HashSet<(i32, i32)>,
+    liquid: HashSet<(i32, i32, i32)>,
+    liquid_t: f32,
+    lava_t: f32,
+    tick_acc: f32,
+    spawn_t: f32,
+    save_t: f32,
+    second_t: f32,
+    pub rng: Rng,
+    /// The view distance in columns.
+    pub radius: i32,
+    pub events: Vec<Event>,
+    pub toasts: Vec<Toast>,
+    pub sleeping: f32,
+    pub status: Option<(String, f32)>,
+    pub save_error: Option<String>,
+    pub jobs_cap: usize,
+}
+
+pub fn spawn_point(seed: u64) -> (i32, i32, i32) {
+    // Spiral out from the origin to the first dry, grassy, low land.
+    for r in 0..200 {
+        for k in 0..(r * 8).max(1) {
+            let a = k as f32 / (r * 8).max(1) as f32 * std::f32::consts::TAU;
+            let (x, z) = ((a.cos() * r as f32 * 16.0) as i32, (a.sin() * r as f32 * 16.0) as i32);
+            let h = gen::height(seed, x, z);
+            let biome = gen::biome_at(seed, x, z, h);
+            if h > SEA + 1 && h < 80 && matches!(biome, Biome::Plains | Biome::Forest) {
+                return (x, h + 1, z);
+            }
+        }
+    }
+    (0, gen::height(seed, 0, 0) + 1, 0)
+}
+
+impl Game {
+    pub fn new(info: WorldInfo, preview: bool, radius: i32, workers: usize, gl: bool) -> Game {
+        let spawn = info.spawn;
+        let mut player = Player::new(v3(spawn.0 as f32 + 0.5, spawn.1 as f32 + 0.1, spawn.2 as f32 + 0.5));
+        if !preview {
+            if let Ok(text) = std::fs::read_to_string(info.dir.join("player.txt")) {
+                player.parse(&text);
+            }
+        }
+        if info.mode == Mode::Creative {
+            player.flying = player.flying && true;
+        }
+        let rng = Rng::new(hash(info.seed, save::now_secs()));
+        Game {
+            preview,
+            world: World::default(),
+            ents: Entities::default(),
+            bents: HashMap::new(),
+            player,
+            renderer: if gl { Some(Renderer::new()) } else { None },
+            pool: Pool::new(workers),
+            writer: if preview { None } else { Some(Writer::new()) },
+            loading: HashSet::new(),
+            building: HashMap::new(),
+            built: HashMap::new(),
+            urgent: HashSet::new(),
+            liquid: HashSet::new(),
+            liquid_t: 0.0,
+            lava_t: 0.0,
+            tick_acc: 0.0,
+            spawn_t: 0.0,
+            save_t: 0.0,
+            second_t: 0.0,
+            rng,
+            radius,
+            events: Vec::new(),
+            toasts: Vec::new(),
+            sleeping: 0.0,
+            status: None,
+            save_error: None,
+            jobs_cap: workers * 3,
+            info,
+        }
+    }
+
+    pub fn creative(&self) -> bool {
+        self.info.mode == Mode::Creative
+    }
+
+    // ------------------------------------------------------------ the day
+
+    pub fn phase(&self) -> f32 {
+        ((self.info.time / DAY).fract()) as f32
+    }
+
+    pub fn day_number(&self) -> u32 {
+        (self.info.time / DAY) as u32 + 1
+    }
+
+    /// 0.25 at night … 1 by day.
+    pub fn daylight(&self) -> f32 {
+        let p = self.phase();
+        let s = |t: f32| t * t * (3.0 - 2.0 * t);
+        if p < 0.075 {
+            0.25 + 0.75 * s(p / 0.075)
+        } else if p < 0.575 {
+            1.0
+        } else if p < 0.65 {
+            1.0 - 0.75 * s((p - 0.575) / 0.075)
+        } else {
+            0.25
+        }
+    }
+
+    pub fn is_night(&self) -> bool {
+        self.phase() >= 0.62
+    }
+
+    /// The sun's angle above the eastern horizon in radians (negative below).
+    pub fn sun_angle(&self) -> f32 {
+        let p = self.phase();
+        let day = (p - 0.0375) / 0.575;
+        if (0.0..=1.0).contains(&day) {
+            day * std::f32::consts::PI
+        } else {
+            let n = ((p - 0.6125).rem_euclid(1.0)) / 0.425;
+            -n * std::f32::consts::PI
+        }
+    }
+
+    pub fn env(&self, time: f32) -> Env {
+        let d = self.daylight();
+        let p = self.phase();
+        let warm = if (0.0..0.09).contains(&p) || (0.56..0.66).contains(&p) { 1.0 - (d - 0.6).abs() * 1.6 } else { 0.0 };
+        let warm = warm.clamp(0.0, 1.0);
+        let day_sky = [0.56, 0.78, 0.94];
+        let night_sky = [0.05, 0.07, 0.16];
+        let k = ((d - 0.25) / 0.75).clamp(0.0, 1.0);
+        let mut fog = [0.0; 3];
+        for i in 0..3 {
+            fog[i] = night_sky[i] + (day_sky[i] - night_sky[i]) * k;
+        }
+        fog[0] += warm * 0.35;
+        fog[1] += warm * 0.08;
+        fog[2] -= warm * 0.15;
+        let sky = [d * (1.0 + warm * 0.12), d * (1.0 - warm * 0.05), d * (1.0 - warm * 0.2) + (1.0 - k) * 0.12];
+        let mut env = Env {
+            sky,
+            fog,
+            fog_start: (self.radius as f32 - 1.2) * 16.0,
+            fog_end: (self.radius as f32 + 0.4) * 16.0,
+            time,
+        };
+        if self.player.body.head_in_water {
+            env.fog = [0.1, 0.22, 0.42];
+            env.fog_start = 2.0;
+            env.fog_end = 18.0;
+        }
+        env
+    }
+
+    // ------------------------------------------------------------ streaming
+
+    fn center(&self) -> (i32, i32) {
+        let p = self.player.body.pos;
+        ((p.x.floor() as i32).div_euclid(W), (p.z.floor() as i32).div_euclid(W))
+    }
+
+    /// Columns loaded and meshed within `r` of the player, out of all there.
+    pub fn progress(&self, r: i32) -> (usize, usize) {
+        let (pcx, pcz) = self.center();
+        let mut done = 0;
+        let mut all = 0;
+        for cz in pcz - r..=pcz + r {
+            for cx in pcx - r..=pcx + r {
+                all += 1;
+                if self.built.contains_key(&(cx, cz)) {
+                    done += 1;
+                }
+            }
+        }
+        (done, all)
+    }
+
+    /// Takes finished jobs and hands out new ones, nearest first.
+    pub fn stream(&mut self) {
+        let mut results = 0;
+        while let Some(done) = self.pool.try_recv() {
+            results += 1;
+            match done {
+                Done::Loaded { cx, cz, col, extra, from_disk } => {
+                    self.loading.remove(&(cx, cz));
+                    let (pcx, pcz) = self.center();
+                    let keep = self.radius + 3;
+                    if (cx - pcx).abs() > keep || (cz - pcz).abs() > keep || self.world.cols.contains_key(&(cx, cz)) {
+                        continue;
+                    }
+                    self.world.cols.insert((cx, cz), Slot { col, light: None, modified: from_disk, dirty: false, rev: 1 });
+                    if let Some(extra) = extra {
+                        self.take_extra(cx, cz, extra);
+                    }
+                    if !from_disk && !self.preview {
+                        self.populate(cx, cz);
+                    }
+                    for dx in -1..=1 {
+                        for dz in -1..=1 {
+                            if let Some(s) = self.world.cols.get_mut(&(cx + dx, cz + dz)) {
+                                if (dx, dz) != (0, 0) {
+                                    s.rev = s.rev.wrapping_add(1);
+                                }
+                            }
+                        }
+                    }
+                }
+                Done::Built(built) => {
+                    let key = (built.cx, built.cz);
+                    self.building.remove(&key);
+                    let Some(slot) = self.world.cols.get_mut(&key) else { continue };
+                    slot.light = Some(built.light);
+                    self.built.insert(key, built.rev);
+                    if let Some(r) = &mut self.renderer {
+                        r.set_column(built.cx, built.cz, built.secs, built.vis);
+                    }
+                }
+            }
+            if results > 64 {
+                break;
+            }
+        }
+        let (pcx, pcz) = self.center();
+        // Unload what is far away.
+        let far = self.radius + 4;
+        let gone: Vec<(i32, i32)> =
+            self.world.cols.keys().filter(|(cx, cz)| (cx - pcx).abs() > far || (cz - pcz).abs() > far).copied().collect();
+        for key in gone {
+            self.unload(key);
+        }
+        // Urgent rebuilds first (the player's edits).
+        let urgent: Vec<(i32, i32)> = self.urgent.drain().collect();
+        for key in urgent {
+            if !self.building.contains_key(&key) && self.can_build(key) {
+                self.submit_build(key, true);
+            } else if self.building.contains_key(&key) {
+                self.urgent.insert(key);
+            }
+        }
+        if self.pool.in_flight >= self.jobs_cap {
+            return;
+        }
+        // Loads and builds, nearest first.
+        let load_r = self.radius + 2;
+        let mut want: Vec<(i32, i32, i32)> = Vec::new();
+        for cz in pcz - load_r..=pcz + load_r {
+            for cx in pcx - load_r..=pcx + load_r {
+                if (cx * W).abs() > LIMIT || (cz * W).abs() > LIMIT {
+                    continue;
+                }
+                let d = (cx - pcx).abs().max((cz - pcz).abs());
+                let dd = (cx - pcx) * (cx - pcx) + (cz - pcz) * (cz - pcz);
+                if !self.world.cols.contains_key(&(cx, cz)) {
+                    if !self.loading.contains(&(cx, cz)) {
+                        want.push((dd * 2, cx, cz));
+                    }
+                } else if d <= self.radius + 1 {
+                    let rev = self.world.cols[&(cx, cz)].rev;
+                    let stale = self.built.get(&(cx, cz)) != Some(&rev);
+                    if stale && !self.building.contains_key(&(cx, cz)) && self.can_build((cx, cz)) {
+                        want.push((dd * 2 + 1, cx, cz));
+                    }
+                }
+            }
+        }
+        want.sort_unstable();
+        for (_, cx, cz) in want {
+            if self.pool.in_flight >= self.jobs_cap {
+                break;
+            }
+            if self.world.cols.contains_key(&(cx, cz)) {
+                self.submit_build((cx, cz), false);
+            } else {
+                self.loading.insert((cx, cz));
+                let dir = if self.preview { None } else { Some(self.info.dir.clone()) };
+                self.pool.push(Job::Load { cx, cz, seed: self.info.seed, dir });
+            }
+        }
+    }
+
+    fn can_build(&self, (cx, cz): (i32, i32)) -> bool {
+        (-1..=1).all(|dz| (-1..=1).all(|dx| self.world.cols.contains_key(&(cx + dx, cz + dz))))
+    }
+
+    fn submit_build(&mut self, (cx, cz): (i32, i32), front: bool) {
+        let cols = Box::new(std::array::from_fn(|k| {
+            let (dx, dz) = ((k % 3) as i32 - 1, (k / 3) as i32 - 1);
+            self.world.cols[&(cx + dx, cz + dz)].col.clone()
+        }));
+        let rev = self.world.cols[&(cx, cz)].rev;
+        self.building.insert((cx, cz), rev);
+        let job = Job::Build { cx, cz, rev, cols };
+        if front {
+            self.pool.push_front(job);
+        } else {
+            self.pool.push(job);
+        }
+    }
+
+    fn unload(&mut self, key: (i32, i32)) {
+        let extra = self.take_column_things(key);
+        if let Some(slot) = self.world.cols.get_mut(&key) {
+            let has = !extra.blocks.is_empty() || !extra.mobs.is_empty() || !extra.items.is_empty();
+            if (slot.dirty || has) && !self.preview {
+                slot.modified = true;
+                slot.dirty = false;
+                if let Some(w) = &self.writer {
+                    w.write(save::column_path(&self.info.dir, key.0, key.1), save::encode_column(&slot.col, &extra));
+                }
+            }
+        }
+        self.world.cols.remove(&key);
+        self.built.remove(&key);
+        if let Some(r) = &mut self.renderer {
+            r.drop_column(key.0, key.1);
+        }
+    }
+
+    /// Removes and returns the block entities, passive creatures and items of a column.
+    fn take_column_things(&mut self, (cx, cz): (i32, i32)) -> ColumnExtra {
+        let inside = |x: i32, z: i32| x.div_euclid(W) == cx && z.div_euclid(W) == cz;
+        let mut extra = ColumnExtra::default();
+        let keys: Vec<_> = self.bents.keys().filter(|(x, _, z)| inside(*x, *z)).copied().collect();
+        for k in keys {
+            let be = self.bents.remove(&k).unwrap();
+            extra.blocks.push(((k.0.rem_euclid(W) as u8, k.1 as u8, k.2.rem_euclid(W) as u8), be));
+        }
+        let mut i = 0;
+        while i < self.ents.mobs.len() {
+            let m = &self.ents.mobs[i];
+            if inside(m.body.pos.x.floor() as i32, m.body.pos.z.floor() as i32) {
+                let m = self.ents.mobs.swap_remove(i);
+                if !m.kind.hostile() {
+                    extra.mobs.push(MobSave {
+                        kind: m.kind as u8,
+                        pos: (m.body.pos.x, m.body.pos.y, m.body.pos.z),
+                        yaw: m.yaw,
+                        health: m.health,
+                        flags: m.flags,
+                        age: m.age,
+                    });
+                }
+            } else {
+                i += 1;
+            }
+        }
+        let mut i = 0;
+        while i < self.ents.items.len() {
+            let it = &self.ents.items[i];
+            if inside(it.body.pos.x.floor() as i32, it.body.pos.z.floor() as i32) {
+                let it = self.ents.items.swap_remove(i);
+                extra.items.push(ItemSave { stack: it.stack, pos: (it.body.pos.x, it.body.pos.y, it.body.pos.z), age: it.age });
+            } else {
+                i += 1;
+            }
+        }
+        extra
+    }
+
+    /// A copy of a column's things, leaving them in place (for saving).
+    fn column_things(&self, (cx, cz): (i32, i32)) -> ColumnExtra {
+        let inside = |x: i32, z: i32| x.div_euclid(W) == cx && z.div_euclid(W) == cz;
+        let mut extra = ColumnExtra::default();
+        for (k, be) in &self.bents {
+            if inside(k.0, k.2) {
+                extra.blocks.push(((k.0.rem_euclid(W) as u8, k.1 as u8, k.2.rem_euclid(W) as u8), be.clone()));
+            }
+        }
+        for m in &self.ents.mobs {
+            if !m.kind.hostile() && inside(m.body.pos.x.floor() as i32, m.body.pos.z.floor() as i32) {
+                extra.mobs.push(MobSave { kind: m.kind as u8, pos: (m.body.pos.x, m.body.pos.y, m.body.pos.z), yaw: m.yaw, health: m.health, flags: m.flags, age: m.age });
+            }
+        }
+        for it in &self.ents.items {
+            if inside(it.body.pos.x.floor() as i32, it.body.pos.z.floor() as i32) {
+                extra.items.push(ItemSave { stack: it.stack, pos: (it.body.pos.x, it.body.pos.y, it.body.pos.z), age: it.age });
+            }
+        }
+        extra
+    }
+
+    fn take_extra(&mut self, cx: i32, cz: i32, extra: ColumnExtra) {
+        for ((x, y, z), be) in extra.blocks {
+            self.bents.insert((cx * W + x as i32, y as i32, cz * W + z as i32), be);
+        }
+        for m in extra.mobs {
+            if let Some(kind) = Kind::from(m.kind) {
+                let mob = self.ents.spawn(kind, v3(m.pos.0, m.pos.1, m.pos.2), &mut self.rng);
+                mob.yaw = m.yaw;
+                mob.health = m.health;
+                mob.flags = m.flags;
+                mob.age = m.age;
+            }
+        }
+        for i in extra.items {
+            self.ents.drop_item(i.stack, v3(i.pos.0, i.pos.1, i.pos.2), V3::ZERO);
+            if let Some(last) = self.ents.items.last_mut() {
+                last.age = i.age;
+            }
+        }
+    }
+
+    /// Animals for a freshly generated column.
+    fn populate(&mut self, cx: i32, cz: i32) {
+        let mut rng = Rng::new(hash(self.info.seed ^ 0xA11A, ((cx as u32 as u64) << 32) | cz as u32 as u64));
+        if !rng.chance(0.12) {
+            return;
+        }
+        let biome = gen::biome(self.info.seed, cx * W + 8, cz * W + 8);
+        let kind = match biome {
+            Biome::Plains => [Kind::Puffbird, Kind::Hornox, Kind::Fluffle][rng.below(3) as usize],
+            Biome::Forest => Kind::Puffbird,
+            Biome::Taiga => Kind::Hornox,
+            Biome::Snowfield => [Kind::Hornox, Kind::Fluffle][rng.below(2) as usize],
+            _ => return,
+        };
+        let n = 2 + rng.below(3);
+        for _ in 0..n {
+            let (x, z) = (cx * W + rng.below(16) as i32, cz * W + rng.below(16) as i32);
+            let Some(slot) = self.world.cols.get(&(cx, cz)) else { return };
+            let (lx, lz) = (x.rem_euclid(W), z.rem_euclid(W));
+            let mut y = slot.col.top().min(H - 2);
+            while y > 1 && !content::block(slot.col.get(lx, y, lz)).solid {
+                y -= 1;
+            }
+            let top = slot.col.get(lx, y, lz);
+            if matches!(top, b::GRASS | b::SNOWY_GRASS) && slot.col.get(lx, y + 1, lz) == b::AIR {
+                self.ents.spawn(kind, v3(x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5), &mut rng);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ editing
+
+    /// Sets a block, schedules light and mesh updates, wakes liquids nearby
+    /// and drops what a removed block entity held.
+    pub fn set_block(&mut self, x: i32, y: i32, z: i32, id: u8, state: u8) {
+        let old = self.world.get(x, y, z);
+        if !self.world.set(x, y, z, id, state) {
+            return;
+        }
+        self.world.touch_around(x, z);
+        let (cx, _) = split(x);
+        let (cz, _) = split(z);
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                if self.world.cols.contains_key(&(cx + dx, cz + dz)) {
+                    let k = (cx + dx, cz + dz);
+                    if self.world.cols[&k].rev != *self.built.get(&k).unwrap_or(&0) {
+                        self.urgent.insert(k);
+                    }
+                }
+            }
+        }
+        if old != id {
+            if let Some(be) = self.bents.remove(&(x, y, z)) {
+                let at = v3(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
+                let stacks: Vec<Stack> = match be {
+                    BlockEntity::Chest(slots) => slots,
+                    BlockEntity::Furnace(f) => vec![f.input, f.fuel, f.output],
+                };
+                for s in stacks {
+                    self.ents.drop_item(s, at, v3(self.rng.range(-1.0, 1.0), 2.0, self.rng.range(-1.0, 1.0)));
+                }
+            }
+            match id {
+                b::CHEST => {
+                    self.bents.insert((x, y, z), BlockEntity::Chest(vec![Stack::EMPTY; 27]));
+                }
+                b::FURNACE => {
+                    self.bents.insert((x, y, z), BlockEntity::Furnace(Furnace::default()));
+                }
+                _ => {}
+            }
+        }
+        for (dx, dy, dz) in [(0, 0, 0), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+            let (nx, ny, nz) = (x + dx, y + dy, z + dz);
+            if content::is_liquid(self.world.get(nx, ny, nz)) {
+                self.liquid.insert((nx, ny, nz));
+            }
+        }
+        // Things that need support fall off.
+        let above = self.world.get(x, y + 1, z);
+        if !content::block(id).solid && content::needs_floor(above) && above != b::DOOR {
+            self.break_block(x, y + 1, z, true);
+        }
+    }
+
+    /// Removes a block, dropping what it gives when `drops`.
+    pub fn break_block(&mut self, x: i32, y: i32, z: i32, drops: bool) {
+        let id = self.world.get(x, y, z);
+        let st = self.world.state(x, y, z);
+        if id == b::AIR {
+            return;
+        }
+        let at = v3(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
+        let d = content::block(id);
+        self.ents.burst(at, Some(d.side as u8), 0xFFFFFF, 6, &mut self.rng);
+        // Doors and beds are two blocks.
+        match id {
+            b::DOOR => {
+                let other = if st & 8 != 0 { y - 1 } else { y + 1 };
+                if self.world.get(x, other, z) == b::DOOR {
+                    self.world.set(x, other, z, b::AIR, 0);
+                    self.world.touch_around(x, z);
+                }
+            }
+            b::BED => {
+                let (dx, dz) = facing_dir(st & 3);
+                let (ox, oz) = if st & 8 != 0 { (x - dx, z - dz) } else { (x + dx, z + dz) };
+                if self.world.get(ox, y, oz) == b::BED {
+                    self.set_block(ox, y, oz, b::AIR, 0);
+                }
+            }
+            _ => {}
+        }
+        let new = if id == b::ICE && !self.creative() { b::WATER } else { b::AIR };
+        self.set_block(x, y, z, new, 0);
+        if drops && !self.creative() {
+            for s in self.drops_of(id, st) {
+                self.ents.drop_item(s, at, v3(self.rng.range(-1.5, 1.5), 2.5, self.rng.range(-1.5, 1.5)));
+            }
+        }
+    }
+
+    fn drops_of(&mut self, id: u8, st: u8) -> Vec<Stack> {
+        let d = content::block(id);
+        let mut out = Vec::new();
+        match id {
+            b::TALL_GRASS => {
+                if self.rng.chance(0.125) {
+                    out.push(Stack::of(it::SEEDS, 1));
+                }
+            }
+            b::LEAVES_OAK | b::LEAVES_BIRCH | b::LEAVES_PINE => {
+                let sap = match id {
+                    b::LEAVES_OAK => b::SAP_OAK,
+                    b::LEAVES_BIRCH => b::SAP_BIRCH,
+                    _ => b::SAP_PINE,
+                };
+                if self.rng.chance(0.05) {
+                    out.push(Stack::of(sap as u16, 1));
+                }
+                if id == b::LEAVES_OAK && self.rng.chance(0.03) {
+                    out.push(Stack::of(it::APPLE, 1));
+                }
+            }
+            b::GRAVEL => {
+                out.push(Stack::of(if self.rng.chance(0.1) { it::FLINT } else { b::GRAVEL as u16 }, 1));
+            }
+            b::WHEAT => {
+                if st & 3 == 3 {
+                    out.push(Stack::of(it::WHEAT, 1));
+                    out.push(Stack::of(it::SEEDS, 1 + self.rng.below(3) as u8));
+                } else {
+                    out.push(Stack::of(it::SEEDS, 1));
+                }
+            }
+            b::CLAY => out.push(Stack::of(it::CLAY_BALL, 4)),
+            b::SLAB_STONE | b::SLAB_WOOD => out.push(Stack::of(id as u16, 1)),
+            _ => match d.drop {
+                content::NONE => {}
+                content::SELF => out.push(Stack::of(id as u16, 1)),
+                other => out.push(Stack::of(other, 1)),
+            },
+        }
+        out
+    }
+
+    // ------------------------------------------------------------ the clock
+
+    /// The fixed-rate simulation: random ticks, liquids, furnaces, spawning.
+    pub fn tick(&mut self, dt: f32) {
+        self.tick_acc += dt;
+        let step = 1.0 / TPS;
+        let mut n = 0;
+        while self.tick_acc >= step && n < 4 {
+            self.tick_acc -= step;
+            n += 1;
+            self.random_ticks();
+        }
+        if n == 4 {
+            self.tick_acc = 0.0;
+        }
+        self.liquid_t += dt;
+        if self.liquid_t >= 0.25 {
+            self.liquid_t = 0.0;
+            self.lava_t += 0.25;
+            let lava = self.lava_t >= 1.0;
+            if lava {
+                self.lava_t = 0.0;
+            }
+            self.flow(lava);
+        }
+        self.furnaces(dt);
+        self.spawn_t -= dt;
+        if self.spawn_t <= 0.0 && !self.preview {
+            self.spawn_t = 1.0;
+            self.spawn_creatures();
+        }
+    }
+
+    fn random_ticks(&mut self) {
+        let (pcx, pcz) = self.center();
+        let keys: Vec<(i32, i32)> =
+            self.world.cols.keys().filter(|(cx, cz)| (cx - pcx).abs() <= 3 && (cz - pcz).abs() <= 3).copied().collect();
+        for (cx, cz) in keys {
+            for si in 0..8 {
+                let has = self.world.cols.get(&(cx, cz)).is_some_and(|s| s.col.sections[si].is_some());
+                if !has {
+                    continue;
+                }
+                for _ in 0..3 {
+                    let r = self.rng.next();
+                    let (lx, ly, lz) = ((r & 15) as i32, ((r >> 4) & 15) as i32, ((r >> 8) & 15) as i32);
+                    let (x, y, z) = (cx * W + lx, si as i32 * 16 + ly, cz * W + lz);
+                    self.random_tick(x, y, z);
+                }
+            }
+        }
+    }
+
+    fn random_tick(&mut self, x: i32, y: i32, z: i32) {
+        let id = self.world.get(x, y, z);
+        match id {
+            b::GRASS | b::SNOWY_GRASS => {
+                if content::block(self.world.get(x, y + 1, z)).cull {
+                    self.set_block(x, y, z, b::DIRT, 0);
+                }
+            }
+            b::DIRT => {
+                let above = self.world.get(x, y + 1, z);
+                if content::block(above).opacity >= 15 || content::is_liquid(above) {
+                    return;
+                }
+                let (sky, _) = self.world.light(x, y + 1, z);
+                if sky < 9 {
+                    return;
+                }
+                let r = self.rng.below(9) as i32;
+                let (dx, dz) = (r % 3 - 1, r / 3 - 1);
+                for dy in -1..=1 {
+                    if self.world.get(x + dx, y + dy, z + dz) == b::GRASS {
+                        self.set_block(x, y, z, b::GRASS, 0);
+                        return;
+                    }
+                }
+            }
+            b::WHEAT => {
+                let st = self.world.state(x, y, z);
+                if st & 3 == 3 {
+                    return;
+                }
+                let (sky, blk) = self.world.light(x, y, z);
+                if sky.max(blk) < 9 {
+                    return;
+                }
+                let wet = self.world.get(x, y - 1, z) == b::FARMLAND && self.world.state(x, y - 1, z) & 1 != 0;
+                if self.rng.chance(if wet { 0.66 } else { 0.33 }) {
+                    self.set_block(x, y, z, b::WHEAT, st + 1);
+                }
+            }
+            b::FARMLAND => {
+                let wet = (-4..=4).any(|dx| (-4..=4).any(|dz| (0..=1).any(|dy| self.world.get(x + dx, y + dy, z + dz) == b::WATER)));
+                let st = self.world.state(x, y, z);
+                if wet && st & 1 == 0 {
+                    self.set_block(x, y, z, b::FARMLAND, 1);
+                } else if !wet && st & 1 != 0 {
+                    self.set_block(x, y, z, b::FARMLAND, 0);
+                } else if !wet && self.world.get(x, y + 1, z) != b::WHEAT && self.rng.chance(0.2) {
+                    self.set_block(x, y, z, b::DIRT, 0);
+                }
+            }
+            b::SAP_OAK | b::SAP_BIRCH | b::SAP_PINE => {
+                let (sky, _) = self.world.light(x, y, z);
+                if sky >= 9 && self.rng.chance(0.12) {
+                    self.grow_tree(x, y, z, id);
+                }
+            }
+            b::LEAVES_OAK | b::LEAVES_BIRCH | b::LEAVES_PINE => {
+                if self.world.state(x, y, z) & 1 != 0 {
+                    return; // placed by the player
+                }
+                if !self.near_log(x, y, z) {
+                    self.break_block(x, y, z, true);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn near_log(&self, x: i32, y: i32, z: i32) -> bool {
+        let mut seen = HashSet::new();
+        let mut q = vec![(x, y, z, 0)];
+        seen.insert((x, y, z));
+        while let Some((cx, cy, cz, d)) = q.pop() {
+            for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+                let n = (cx + dx, cy + dy, cz + dz);
+                if seen.contains(&n) || d >= 4 {
+                    continue;
+                }
+                seen.insert(n);
+                let id = self.world.get(n.0, n.1, n.2);
+                if content::is_log(id) {
+                    return true;
+                }
+                if content::is_leaves(id) {
+                    q.push((n.0, n.1, n.2, d + 1));
+                }
+            }
+        }
+        false
+    }
+
+    fn grow_tree(&mut self, x: i32, y: i32, z: i32, sapling: u8) {
+        let (log, leaf, trunk) = match sapling {
+            b::SAP_OAK => (b::LOG_OAK, b::LEAVES_OAK, 4 + self.rng.below(2) as i32),
+            b::SAP_BIRCH => (b::LOG_BIRCH, b::LEAVES_BIRCH, 5 + self.rng.below(2) as i32),
+            _ => (b::LOG_PINE, b::LEAVES_PINE, 6 + self.rng.below(3) as i32),
+        };
+        for dy in 1..=trunk + 1 {
+            if self.world.get(x, y + dy, z) != b::AIR {
+                return;
+            }
+        }
+        for dy in 0..trunk {
+            self.set_block(x, y + dy, z, log, 0);
+        }
+        let top = y + trunk - 1;
+        let r = if sapling == b::SAP_OAK { 2 } else { 1 };
+        for dy in -1..=1 {
+            let rr = if dy == 1 { 1 } else { r };
+            for dx in -rr..=rr {
+                for dz in -rr..=rr {
+                    if (dx as i32).abs() == rr && (dz as i32).abs() == rr && rr > 1 {
+                        continue;
+                    }
+                    let (lx, ly, lz) = (x + dx, top + dy, z + dz);
+                    if self.world.get(lx, ly, lz) == b::AIR {
+                        self.set_block(lx, ly, lz, leaf, 0);
+                    }
+                }
+            }
+        }
+        if self.world.get(x, top + 2, z) == b::AIR {
+            self.set_block(x, top + 2, z, leaf, 0);
+        }
+    }
+
+    /// Moves water (each call) and lava (when `lava`) one step.
+    fn flow(&mut self, lava: bool) {
+        let cells: Vec<(i32, i32, i32)> = self.liquid.iter().copied().collect();
+        self.liquid.clear();
+        let mut budget = 256;
+        for (x, y, z) in cells {
+            let id = self.world.get(x, y, z);
+            if !content::is_liquid(id) {
+                continue;
+            }
+            if id == b::LAVA && !lava {
+                self.liquid.insert((x, y, z));
+                continue;
+            }
+            if budget == 0 {
+                self.liquid.insert((x, y, z));
+                continue;
+            }
+            budget -= 1;
+            let level = self.world.state(x, y, z) & 7;
+            let max = if id == b::WATER { 6 } else { 3 };
+            // A flowing cell needs a feeder: the same liquid above, or a neighbor one level up.
+            if level > 0 {
+                let fed = self.world.get(x, y + 1, z) == id
+                    || [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| {
+                        self.world.get(x + dx, y, z + dz) == id && (self.world.state(x + dx, y, z + dz) & 7) < level
+                    });
+                if !fed {
+                    self.set_block(x, y, z, b::AIR, 0);
+                    continue;
+                }
+            }
+            // Meeting the other liquid hardens it.
+            for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0), (0, 1, 0)] {
+                let (nx, ny, nz) = (x + dx, y + dy, z + dz);
+                let n = self.world.get(nx, ny, nz);
+                if id == b::WATER && n == b::LAVA {
+                    let hard = if self.world.state(nx, ny, nz) & 7 == 0 { b::BASALT } else { b::COBBLE };
+                    self.set_block(nx, ny, nz, hard, 0);
+                }
+            }
+            let below = self.world.get(x, y - 1, z);
+            if y > 0 && (below == b::AIR || (content::block(below).replaceable && !content::is_liquid(below))) {
+                if below != b::AIR {
+                    self.break_block(x, y - 1, z, true);
+                }
+                self.set_block(x, y - 1, z, id, 1);
+                continue;
+            }
+            if below == id {
+                continue;
+            }
+            if level >= max {
+                continue;
+            }
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (nx, nz) = (x + dx, z + dz);
+                if !self.world.loaded(nx, nz) {
+                    continue;
+                }
+                let n = self.world.get(nx, y, nz);
+                let nl = level + 1;
+                if n == b::AIR || (content::block(n).replaceable && !content::is_liquid(n)) {
+                    if n != b::AIR {
+                        self.break_block(nx, y, nz, true);
+                    }
+                    self.set_block(nx, y, nz, id, nl);
+                } else if n == id && (self.world.state(nx, y, nz) & 7) > nl {
+                    self.set_block(nx, y, nz, id, nl);
+                } else if id == b::LAVA && n == b::WATER {
+                    self.set_block(nx, y, nz, b::COBBLE, 0);
+                }
+            }
+        }
+    }
+
+    fn furnaces(&mut self, dt: f32) {
+        let mut light_changes = Vec::new();
+        for (pos, be) in self.bents.iter_mut() {
+            let BlockEntity::Furnace(f) = be else { continue };
+            let result = f.input.id;
+            let out = content::smelt(result).filter(|_| !f.input.is_empty());
+            let room = |f: &Furnace, o: u16| f.output.is_empty() || (f.output.id == o && f.output.n < f.output.max());
+            let can = out.is_some_and(|o| room(f, o));
+            if f.burn <= 0.0 && can && !f.fuel.is_empty() && content::fuel(f.fuel.id) > 0.0 {
+                f.burn = content::fuel(f.fuel.id) * content::SMELT_SECONDS;
+                f.burn_max = f.burn;
+                if f.fuel.id == it::LAVA_BUCKET {
+                    f.fuel = Stack::of(it::BUCKET, 1);
+                } else {
+                    f.fuel.n -= 1;
+                    if f.fuel.n == 0 {
+                        f.fuel = Stack::EMPTY;
+                    }
+                }
+            }
+            let was = f.burn > 0.0;
+            if f.burn > 0.0 {
+                f.burn -= dt;
+                if can {
+                    f.progress += dt;
+                    if f.progress >= content::SMELT_SECONDS {
+                        f.progress = 0.0;
+                        let o = out.unwrap();
+                        if f.output.is_empty() {
+                            f.output = Stack::of(o, 1);
+                        } else {
+                            f.output.n += 1;
+                        }
+                        f.input.n -= 1;
+                        if f.input.n == 0 {
+                            f.input = Stack::EMPTY;
+                        }
+                    }
+                } else {
+                    f.progress = 0.0;
+                }
+            } else {
+                f.progress = (f.progress - dt * 2.0).max(0.0);
+            }
+            if was != (f.burn > 0.0) || (f.burn > 0.0) != (self.world.state(pos.0, pos.1, pos.2) & 4 != 0) {
+                light_changes.push((*pos, f.burn > 0.0));
+            }
+        }
+        for ((x, y, z), lit) in light_changes {
+            if self.world.get(x, y, z) == b::FURNACE {
+                let st = self.world.state(x, y, z);
+                let new = if lit { st | 4 } else { st & !4 };
+                if new != st {
+                    self.world.set(x, y, z, b::FURNACE, new);
+                    self.world.touch_around(x, z);
+                }
+            }
+        }
+    }
+
+    fn spawn_creatures(&mut self) {
+        let p = self.player.body.pos;
+        // Hostiles far away and long out of sight go.
+        let daylight = self.daylight();
+        self.ents.mobs.retain(|m| !(m.kind.hostile() && (m.body.pos - p).len() > 56.0));
+        if self.info.difficulty == 0 {
+            self.ents.mobs.retain(|m| !m.kind.hostile());
+        }
+        let cap = match self.info.difficulty {
+            0 => 0,
+            1 => 12,
+            _ => 18,
+        };
+        let hostile = self.ents.hostile_count();
+        for _ in 0..3 {
+            if hostile >= cap || self.player.dead {
+                break;
+            }
+            let a = self.rng.f() * std::f32::consts::TAU;
+            let r = self.rng.range(24.0, 44.0);
+            let (x, z) = ((p.x + a.cos() * r).floor() as i32, (p.z + a.sin() * r).floor() as i32);
+            if !self.world.loaded(x, z) {
+                continue;
+            }
+            // Try a cave level or the surface.
+            let y = if self.rng.chance(0.5) {
+                self.world.ground(x, z).map_or(-1, |g| g + 1)
+            } else {
+                self.rng.range(6.0, (p.y + 8.0).min(60.0)) as i32
+            };
+            if y <= 1 || y >= H - 2 || !crate::mobs::standable(&self.world, x, y, z) {
+                continue;
+            }
+            let (sky, blk) = self.world.light(x, y, z);
+            if blk > 7 || (sky as f32 * daylight) > 7.0 {
+                continue;
+            }
+            let underground = sky == 0 && y < 40;
+            let kind = if underground && y < 24 && self.rng.chance(0.6) {
+                Kind::Shardmite
+            } else if !underground && self.is_night() && self.rng.chance(0.3) {
+                Kind::Wisp
+            } else {
+                Kind::Mossling
+            };
+            let pos = v3(x as f32 + 0.5, y as f32 + if kind == Kind::Wisp { 3.0 } else { 0.0 }, z as f32 + 0.5);
+            self.ents.spawn(kind, pos, &mut self.rng);
+        }
+        // Daytime animals come back slowly where there are few.
+        if self.ents.passive_count() < 8 && self.rng.chance(0.05) && daylight > 0.8 {
+            let a = self.rng.f() * std::f32::consts::TAU;
+            let r = self.rng.range(26.0, 40.0);
+            let (x, z) = ((p.x + a.cos() * r).floor() as i32, (p.z + a.sin() * r).floor() as i32);
+            if let Some(g) = self.world.ground(x, z) {
+                if self.world.get(x, g, z) == b::GRASS && crate::mobs::standable(&self.world, x, g + 1, z) {
+                    let kind = [Kind::Puffbird, Kind::Hornox, Kind::Fluffle][self.rng.below(3) as usize];
+                    for k in 0..2 {
+                        self.ents.spawn(kind, v3(x as f32 + 0.5 + k as f32 * 0.8, g as f32 + 1.0, z as f32 + 0.5), &mut self.rng);
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ saving
+
+    /// Saves changed columns, the world and the player. With `wait`, blocks
+    /// until everything is on disk and reports the first error.
+    pub fn save(&mut self, wait: bool) -> Result<(), String> {
+        if self.preview {
+            return Ok(());
+        }
+        let Some(writer) = &self.writer else { return Ok(()) };
+        let mut budget = if wait { usize::MAX } else { 2 * 1024 * 1024 };
+        let keys: Vec<(i32, i32)> = self.world.cols.iter().filter(|(_, s)| s.dirty).map(|(k, _)| *k).collect();
+        let mut extras = Vec::new();
+        for k in &keys {
+            extras.push(self.column_things(*k));
+        }
+        for (k, extra) in keys.into_iter().zip(extras) {
+            let slot = self.world.cols.get_mut(&k).unwrap();
+            let bytes = save::encode_column(&slot.col, &extra);
+            if bytes.len() > budget {
+                break;
+            }
+            budget -= bytes.len();
+            slot.dirty = false;
+            slot.modified = true;
+            writer.write(save::column_path(&self.info.dir, k.0, k.1), bytes);
+        }
+        writer.write(self.info.dir.join("world.txt"), self.info.text().into_bytes());
+        writer.write(self.info.dir.join("player.txt"), self.player.text().into_bytes());
+        if wait {
+            writer.flush().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Autosave every minute.
+    pub fn autosave(&mut self, dt: f32) {
+        self.save_t += dt;
+        if self.save_t >= 60.0 {
+            self.save_t = 0.0;
+            if let Err(e) = self.save(false) {
+                self.save_error = Some(e);
+            }
+        }
+    }
+
+    /// Saves every column whose creatures or items moved, too (on quit).
+    pub fn mark_all_things(&mut self) {
+        let mut keys = HashSet::new();
+        for m in &self.ents.mobs {
+            if !m.kind.hostile() {
+                keys.insert(split_pos(m.body.pos));
+            }
+        }
+        for i in &self.ents.items {
+            keys.insert(split_pos(i.body.pos));
+        }
+        for k in self.bents.keys() {
+            keys.insert((k.0.div_euclid(W), k.2.div_euclid(W)));
+        }
+        for k in keys {
+            if let Some(s) = self.world.cols.get_mut(&k) {
+                s.dirty = true;
+            }
+        }
+    }
+
+    pub fn second(&mut self, dt: f32) -> bool {
+        self.second_t += dt;
+        if self.second_t >= 1.0 {
+            self.second_t -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+
+}
+
+fn split_pos(p: V3) -> (i32, i32) {
+    ((p.x.floor() as i32).div_euclid(W), (p.z.floor() as i32).div_euclid(W))
+}
+
+/// The direction a facing value points: 0 +x, 1 −x, 2 +z, 3 −z.
+pub fn facing_dir(f: u8) -> (i32, i32) {
+    match f & 3 {
+        0 => (1, 0),
+        1 => (-1, 0),
+        2 => (0, 1),
+        _ => (0, -1),
+    }
+}
+
+/// The facing (0 +x, 1 −x, 2 +z, 3 −z) closest to a yaw.
+pub fn yaw_facing(yaw: f32) -> u8 {
+    let (sx, sz) = (yaw.sin(), -yaw.cos());
+    if sx.abs() > sz.abs() {
+        if sx > 0.0 {
+            0
+        } else {
+            1
+        }
+    } else if sz > 0.0 {
+        2
+    } else {
+        3
+    }
+}
+
+pub fn is_shape(id: u8, shape: Shape) -> bool {
+    content::block(id).shape == shape
+}

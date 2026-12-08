@@ -68,6 +68,13 @@ for target in "$@"; do
     rm -rf "$out"
     mkdir -p "$out/bin" "$out/licenses"
     cp "$target_dir/$target/release/$exe" "$out/bin/$exe"
+    # Gizlet OS provides Gizlet Sans in the Runtime; the desktop packages carry it.
+    if [ "$target" != aarch64-unknown-linux-gnu ]; then
+        mkdir -p "$out/fonts"
+        cp assets/fonts/GizletSans-Regular.ttf assets/fonts/GizletSans-Bold.ttf assets/fonts/phosphor-icons.json "$out/fonts/"
+        cp assets/fonts/NOTICE.txt "$out/licenses/GizletSans-NOTICE.txt"
+        cp assets/fonts/Atkinson-OFL.txt assets/fonts/Noto-OFL.txt assets/fonts/Phosphor-MIT.txt "$out/licenses/"
+    fi
     if [ -d assets/audio ]; then
         mkdir -p "$out/assets"
         cp -R assets/audio "$out/assets/"
@@ -79,5 +86,7 @@ for target in "$@"; do
     cp "$rayui_dir"/fonts/*.txt "$out/licenses/"
     input_dir=$(crate_dir "$target" gizlet-device-input)
     cp "$input_dir/LICENSE" "$out/licenses/gizlet-device-input-MIT.txt"
+    lz4_dir=$(crate_dir "$target" lz4_flex)
+    cp "$lz4_dir/LICENSE" "$out/licenses/lz4_flex-MIT.txt"
     "$python" scripts/pack.py "$out" "$target"
 done
