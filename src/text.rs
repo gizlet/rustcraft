@@ -91,6 +91,7 @@ pub const JOURNAL: Text = t("手册", "Journal");
 pub const SAVE_QUIT: Text = t("存档并退出", "Save and quit");
 pub const SAVED: Text = t("已存档", "Saved");
 pub const SAVE_FAILED: Text = t("存档失败：{}", "Saving failed: {}");
+pub const RECOVER_FAILED: Text = t("上次存档没写完，现在也补不上：{}", "The last save could not be finished: {}");
 pub const YOU_DIED: Text = t("你倒下了", "You died");
 pub const RESPAWN: Text = t("重生", "Respawn");
 pub const TO_TITLE: Text = t("回到标题", "Back to title");

@@ -6,7 +6,7 @@ use crate::game::{Game, DAY};
 use crate::input::{Button, Controls, BUTTONS};
 use crate::inv::Stack;
 use crate::math::v3;
-use crate::mobs::Kind;
+use crate::mobs::{Kind, Shot};
 use crate::save::{self, BlockEntity, Mode, WorldInfo};
 use crate::settings::Settings;
 use std::path::PathBuf;
@@ -347,4 +347,140 @@ fn the_dpad_walks_forward_and_turns() {
     let moved = g.player.body.pos - start;
     let facing = v3(g.player.yaw.sin(), 0.0, -g.player.yaw.cos());
     assert!(moved.x * facing.x + moved.z * facing.z > 2.0, "forward moved {moved:?}");
+}
+
+/// Moves the player by whole columns and streams until the area there is ready.
+fn travel(g: &mut Game, columns: i32) {
+    let p = g.player.body.pos;
+    g.player.body.pos = v3(p.x + (columns * 16) as f32, p.y, p.z);
+    g.player.body.vel = v3(0.0, 0.0, 0.0);
+    g.player.flying = true;
+    load(g);
+}
+
+#[test]
+fn an_unloaded_column_waits_in_memory_until_its_save_is_written() {
+    let mut g = world("kept", Mode::Creative);
+    let mut pad = Pad::new();
+    settle(&mut g, &mut pad);
+    let (x, y, z) = g.player.body.pos.floor_i();
+    let spot = (x + 3, y + 3, z);
+    g.set_block(spot.0, spot.1, spot.2, b::GOLD_BLOCK, 0);
+    let col = save::column_path(&g.info.dir, spot.0.div_euclid(16), spot.2.div_euclid(16));
+    // The card is full (a file where the columns folder goes): the save fails.
+    std::fs::write(g.info.dir.join("columns"), b"in the way").unwrap();
+    assert!(g.save(true).is_err());
+    // Walking away unloads the column, which writes nothing on its own ...
+    travel(&mut g, 20);
+    assert!(!g.world.loaded(spot.0, spot.2), "the column did not unload");
+    // ... and coming back takes it from memory, not from the disk.
+    travel(&mut g, -20);
+    assert_eq!(g.world.get(spot.0, spot.1, spot.2), b::GOLD_BLOCK, "the edit was lost while its save waited");
+    // Once there is room the save goes through, and the world reopens with it.
+    std::fs::remove_file(g.info.dir.join("columns")).unwrap();
+    g.save(true).unwrap();
+    assert!(col.exists());
+    let g = reopen(g);
+    assert_eq!(g.world.get(spot.0, spot.1, spot.2), b::GOLD_BLOCK);
+    let _ = std::fs::remove_dir_all(&g.info.dir);
+}
+
+#[test]
+fn a_column_is_never_saved_alone_with_the_player() {
+    let mut g = world("alone", Mode::Creative);
+    let mut pad = Pad::new();
+    settle(&mut g, &mut pad);
+    let (x, y, z) = g.player.body.pos.floor_i();
+    g.set_block(x + 3, y + 3, z, b::GOLD_BLOCK, 0);
+    // Unloading it writes nothing: it goes out with the next whole save.
+    travel(&mut g, 20);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(!g.info.dir.join("player.txt").exists(), "an unload saved the player");
+    assert!(!g.info.dir.join("columns").exists(), "an unload saved a column");
+    g.save(true).unwrap();
+    assert!(save::column_path(&g.info.dir, (x + 3).div_euclid(16), z.div_euclid(16)).exists());
+    let _ = std::fs::remove_dir_all(&g.info.dir);
+}
+
+#[test]
+fn water_still_flowing_when_saved_flows_on_after_loading() {
+    let mut g = world("flow", Mode::Creative);
+    let (x, _, z) = g.player.body.pos.floor_i();
+    let y = 100;
+    for dz in -8..=8 {
+        for dx in -8..=8 {
+            g.set_block(x + dx, y, z + dz, b::STONE, 0);
+        }
+    }
+    g.set_block(x, y + 1, z, b::WATER, 0);
+    // Saved after it has spread a block or two.
+    for _ in 0..40 {
+        g.tick(1.0 / 60.0);
+    }
+    assert_ne!(g.world.get(x + 3, y + 1, z), b::WATER, "it spread too fast for this test");
+    g.mark_all_things();
+    g.save(true).unwrap();
+    let mut g = reopen(g);
+    for _ in 0..(10 * 60) {
+        g.tick(1.0 / 60.0);
+    }
+    assert_eq!(g.world.get(x + 3, y + 1, z), b::WATER, "the flow stopped at the save");
+    let _ = std::fs::remove_dir_all(&g.info.dir);
+}
+
+#[test]
+fn saving_on_the_death_screen_reopens_on_it() {
+    let mut g = world("dead", Mode::Survival);
+    let mut pad = Pad::new();
+    settle(&mut g, &mut pad);
+    g.player.hurt_cd = 0.0;
+    g.hurt(30.0, None);
+    assert!(g.player.dead);
+    g.save(true).unwrap();
+    let mut g = reopen(g);
+    assert!(g.player.dead, "reopened alive where they died");
+    assert_eq!(g.player.health, 0.0);
+    g.respawn();
+    assert_eq!(g.player.health, 20.0);
+    let _ = std::fs::remove_dir_all(&g.info.dir);
+}
+
+#[test]
+fn the_player_recovers_from_a_hit_under_the_inventory_screen() {
+    let mut g = world("overlay", Mode::Survival);
+    let mut pad = Pad::new();
+    settle(&mut g, &mut pad);
+    g.player.hurt_cd = 0.5;
+    let s = Settings::default();
+    // The inventory screen steps the game without controls.
+    for _ in 0..60 {
+        g.stream();
+        g.frame(None, &s, 1.0 / 60.0);
+    }
+    assert_eq!(g.player.hurt_cd, 0.0, "the hit cooldown froze");
+    assert!(g.player.body.on_ground);
+}
+
+#[test]
+fn an_arrow_in_a_slow_frame_stops_at_a_wall() {
+    let mut g = world("arrow", Mode::Creative);
+    let mut pad = Pad::new();
+    settle(&mut g, &mut pad);
+    let eye = g.player.eye();
+    let (x, y, z) = eye.floor_i();
+    // A one-block wall two blocks ahead (+x), with open air beyond.
+    for dy in -2..=2 {
+        for dz in -2..=2 {
+            g.set_block(x + 2, y + dy, z + dz, b::STONE, 0);
+            for dx in 3..=6 {
+                g.set_block(x + dx, y + dy, z + dz, b::AIR, 0);
+            }
+        }
+    }
+    g.ents.shots.push(Shot { pos: eye, vel: v3(32.0, 0.0, 0.0), age: 0.0, arrow: true, damage: 8.0, stuck: false });
+    let s = Settings::default();
+    g.frame(None, &s, 0.1);
+    let shot = &g.ents.shots[0];
+    assert!(shot.stuck, "the arrow flew on");
+    assert!(shot.pos.x < (x + 2) as f32, "the arrow passed the wall (x {})", shot.pos.x);
 }

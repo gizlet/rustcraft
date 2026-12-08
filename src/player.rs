@@ -310,7 +310,7 @@ mod tests {
                         c.set(x, 63, z, b::STONE, 0);
                     }
                 }
-                w.cols.insert((cx, cz), Slot { col: c, light: None, modified: false, dirty: false, things: false, rev: 0 });
+                w.cols.insert((cx, cz), Slot { col: c, light: None, modified: false, dirty: false, things: false, saved_in: 0, rev: 0 });
             }
         }
         w

@@ -117,6 +117,9 @@ pub struct Slot {
     pub dirty: bool,
     /// Its file holds block entities, creatures or items: when they go, it is written again.
     pub things: bool,
+    /// The save it last went out in (0 for none): until the writer has that
+    /// one on disk, unloading keeps the column in memory.
+    pub saved_in: u64,
     /// Bumped at each change; meshes built from an older revision are stale.
     pub rev: u32,
 }

@@ -141,6 +141,9 @@ impl Player {
             let st = self.cursor;
             s.push_str(&format!("cursor {} {} {}\n", st.id, st.n, st.dmg));
         }
+        if self.dead {
+            s.push_str("dead 1\n");
+        }
         s
     }
 
@@ -168,6 +171,7 @@ impl Player {
                 "kills" => self.kills = n(0) as u8,
                 "crystal_tools" => self.crystal_tools = n(0) as u8,
                 "nights" => self.nights = n(0) as u32,
+                "dead" => self.dead = n(0) != 0.0,
                 "bed" if nums.len() == 3 => self.bed = Some((n(0) as i32, n(1) as i32, n(2) as i32)),
                 "cursor" if nums.len() == 3 => {
                     let st = Stack { id: n(0) as u16, n: n(1) as u8, dmg: n(2) as u16 };
@@ -190,11 +194,25 @@ impl Player {
                 _ => {}
             }
         }
+        // Saved on the death screen: it shows again, and respawning starts over.
+        if self.dead {
+            self.health = 0.0;
+        }
         // Saved while the inventory screen was open: back into the inventory.
         if !self.cursor.is_empty() {
             self.cursor = self.inv.add(self.cursor);
         }
     }
+}
+
+/// An unloaded column waiting to be on disk.
+struct Kept {
+    col: crate::world::Column,
+    extra: ColumnExtra,
+    /// Its file holds block entities, creatures or items.
+    things: bool,
+    /// The save it went out in, once it has.
+    batch: Option<u64>,
 }
 
 pub struct Toast {
@@ -221,6 +239,11 @@ pub struct Game {
     built: HashMap<(i32, i32), u32>,
     urgent: HashSet<(i32, i32)>,
     liquid: HashSet<(i32, i32, i32)>,
+    /// Unloaded columns whose changes are not on disk yet: kept until the
+    /// writer has them there, and loaded from here rather than the disk.
+    kept: HashMap<(i32, i32), Kept>,
+    /// No buttons: the player under the inventory and death screens.
+    pub(crate) idle: Option<crate::input::Controls>,
     liquid_t: f32,
     lava_t: f32,
     tick_acc: f32,
@@ -259,9 +282,6 @@ impl Game {
         let spawn = info.spawn;
         let mut player = Player::new(v3(spawn.0 as f32 + 0.5, spawn.1 as f32 + 0.1, spawn.2 as f32 + 0.5));
         if !preview {
-            if let Err(e) = save::recover(&info.dir) {
-                eprintln!("rustcraft: could not finish the last save of {}: {e}", info.dir.display());
-            }
             if let Ok(text) = std::fs::read_to_string(info.dir.join("player.txt")) {
                 player.parse(&text);
             }
@@ -284,6 +304,8 @@ impl Game {
             built: HashMap::new(),
             urgent: HashSet::new(),
             liquid: HashSet::new(),
+            kept: HashMap::new(),
+            idle: Some(crate::input::Controls::idle()),
             liquid_t: 0.0,
             lava_t: 0.0,
             tick_acc: 0.0,
@@ -411,26 +433,13 @@ impl Game {
                     self.loading.remove(&(cx, cz));
                     let (pcx, pcz) = self.center();
                     let keep = self.radius + 3;
-                    if (cx - pcx).abs() > keep || (cz - pcz).abs() > keep || self.world.cols.contains_key(&(cx, cz)) {
+                    let far = (cx - pcx).abs() > keep || (cz - pcz).abs() > keep;
+                    // A kept column is newer than its file.
+                    if far || self.world.cols.contains_key(&(cx, cz)) || self.kept.contains_key(&(cx, cz)) {
                         continue;
                     }
                     let things = extra.as_ref().is_some_and(|e| *e != ColumnExtra::default());
-                    self.world.cols.insert((cx, cz), Slot { col, light: None, modified: from_disk, dirty: false, things, rev: 1 });
-                    if let Some(extra) = extra {
-                        self.take_extra(cx, cz, extra);
-                    }
-                    if !from_disk && !self.preview {
-                        self.populate(cx, cz);
-                    }
-                    for dx in -1..=1 {
-                        for dz in -1..=1 {
-                            if let Some(s) = self.world.cols.get_mut(&(cx + dx, cz + dz)) {
-                                if (dx, dz) != (0, 0) {
-                                    s.rev = s.rev.wrapping_add(1);
-                                }
-                            }
-                        }
-                    }
+                    self.install(cx, cz, col, extra, from_disk, things);
                 }
                 Done::Built(built) => {
                     let key = (built.cx, built.cz);
@@ -452,13 +461,13 @@ impl Game {
         let far = self.radius + 4;
         let gone: Vec<(i32, i32)> =
             self.world.cols.keys().filter(|(cx, cz)| (cx - pcx).abs() > far || (cz - pcz).abs() > far).copied().collect();
-        let mut files = Vec::new();
         for key in gone {
-            self.unload(key, &mut files);
+            self.unload(key);
         }
-        // An unloaded column is saved with the player, whose inventory may hold what it lost.
-        if !files.is_empty() {
-            self.save_files(files);
+        // Kept columns the writer has put on disk can go.
+        if let Some(w) = &self.writer {
+            let done = w.done();
+            self.kept.retain(|_, k| k.batch.is_none_or(|b| b > done));
         }
         // Urgent rebuilds first (the player's edits).
         let urgent: Vec<(i32, i32)> = self.urgent.drain().collect();
@@ -502,10 +511,49 @@ impl Game {
             }
             if self.world.cols.contains_key(&(cx, cz)) {
                 self.submit_build((cx, cz), false);
+            } else if let Some(k) = self.kept.remove(&(cx, cz)) {
+                self.install(cx, cz, k.col, Some(k.extra), true, k.things);
+                // Not on disk yet, or not known to be: it goes in the next save.
+                if let Some(slot) = self.world.cols.get_mut(&(cx, cz)) {
+                    slot.dirty = true;
+                }
             } else {
                 self.loading.insert((cx, cz));
                 let dir = if self.preview { None } else { Some(self.info.dir.clone()) };
                 self.pool.push(Job::Load { cx, cz, seed: self.info.seed, dir });
+            }
+        }
+    }
+
+    /// Puts a loaded column in the world. `things`: its file holds block
+    /// entities, creatures or items.
+    fn install(&mut self, cx: i32, cz: i32, col: crate::world::Column, extra: Option<ColumnExtra>, from_disk: bool, things: bool) {
+        if from_disk {
+            // Liquid that was still flowing when it was saved flows on.
+            for y in 0..H {
+                for z in 0..W {
+                    for x in 0..W {
+                        if content::is_liquid(col.get(x, y, z)) && col.state(x, y, z) != 0 {
+                            self.liquid.insert((cx * W + x, y, cz * W + z));
+                        }
+                    }
+                }
+            }
+        }
+        self.world.cols.insert((cx, cz), Slot { col, light: None, modified: from_disk, dirty: false, things, saved_in: 0, rev: 1 });
+        if let Some(extra) = extra {
+            self.take_extra(cx, cz, extra);
+        }
+        if !from_disk && !self.preview {
+            self.populate(cx, cz);
+        }
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                if let Some(s) = self.world.cols.get_mut(&(cx + dx, cz + dz)) {
+                    if (dx, dz) != (0, 0) {
+                        s.rev = s.rev.wrapping_add(1);
+                    }
+                }
             }
         }
     }
@@ -529,12 +577,21 @@ impl Game {
         }
     }
 
-    fn unload(&mut self, key: (i32, i32), files: &mut Vec<(PathBuf, Data)>) {
+    /// Drops a column. One with unsaved changes, or with things that may
+    /// have moved, is kept for the next save: saving it now, alone with the
+    /// player, could put a chest and the inventory out of step.
+    fn unload(&mut self, key: (i32, i32)) {
         let extra = self.take_column_things(key);
-        if let Some(slot) = self.world.cols.get_mut(&key) {
+        let done = self.writer.as_ref().map_or(0, |w| w.done());
+        if let Some(slot) = self.world.cols.get(&key) {
             let has = extra != ColumnExtra::default();
-            if (slot.dirty || has || slot.things) && !self.preview {
-                files.push((save::column_path(&self.info.dir, key.0, key.1), Data::Column(slot.col.clone(), extra)));
+            let things = slot.things || has;
+            if self.preview {
+            } else if slot.dirty || things {
+                self.kept.insert(key, Kept { col: slot.col.clone(), extra, things, batch: None });
+            } else if slot.saved_in > done {
+                // Its last save is not on disk yet (it may have failed and wait to be tried again).
+                self.kept.insert(key, Kept { col: slot.col.clone(), extra, things, batch: Some(slot.saved_in) });
             }
         }
         self.world.cols.remove(&key);
@@ -1186,7 +1243,7 @@ impl Game {
         }
         let keys: Vec<(i32, i32)> = self.world.cols.iter().filter(|(_, s)| s.dirty).map(|(k, _)| *k).collect();
         let mut files = Vec::new();
-        for k in keys {
+        for &k in &keys {
             let extra = self.column_things(k);
             let slot = self.world.cols.get_mut(&k).unwrap();
             slot.dirty = false;
@@ -1194,7 +1251,24 @@ impl Game {
             slot.things = extra != ColumnExtra::default();
             files.push((save::column_path(&self.info.dir, k.0, k.1), Data::Column(slot.col.clone(), extra)));
         }
-        self.save_files(files);
+        let mut sent = Vec::new();
+        for (k, kept) in self.kept.iter() {
+            if kept.batch.is_none() {
+                files.push((save::column_path(&self.info.dir, k.0, k.1), Data::Column(kept.col.clone(), kept.extra.clone())));
+                sent.push(*k);
+            }
+        }
+        let id = self.save_files(files);
+        for k in keys {
+            if let Some(slot) = self.world.cols.get_mut(&k) {
+                slot.saved_in = id.unwrap_or(0);
+            }
+        }
+        for k in sent {
+            if let Some(kept) = self.kept.get_mut(&k) {
+                kept.batch = id;
+            }
+        }
         let writer = self.writer.as_ref().unwrap();
         if wait {
             writer.flush().map_err(|e| e.to_string())?;
@@ -1203,12 +1277,12 @@ impl Game {
         Ok(())
     }
 
-    /// Queues `files` with the world and the player as one save.
-    fn save_files(&mut self, mut files: Vec<(PathBuf, Data)>) {
-        let Some(writer) = &self.writer else { return };
+    /// Queues `files` with the world and the player as one save; its number.
+    fn save_files(&mut self, mut files: Vec<(PathBuf, Data)>) -> Option<u64> {
+        let writer = self.writer.as_ref()?;
         files.push((self.info.dir.join("world.txt"), Data::Bytes(self.info.text().into_bytes())));
         files.push((self.info.dir.join("player.txt"), Data::Bytes(self.player.text().into_bytes())));
-        writer.save(self.info.dir.clone(), files);
+        Some(writer.save(self.info.dir.clone(), files))
     }
 
     /// Autosave every minute; a failed save shows until it is written.

@@ -156,6 +156,7 @@ pub fn list_worlds() -> Vec<WorldInfo> {
     let Ok(entries) = std::fs::read_dir(worlds_dir()) else { return out };
     for e in entries.flatten() {
         let dir = e.path();
+        // Best effort; opening the world tries again and refuses on failure.
         if let Err(e) = recover(&dir) {
             eprintln!("rustcraft: could not finish the last save of {}: {e}", dir.display());
         }
@@ -463,8 +464,8 @@ impl Data {
 }
 
 pub enum Write {
-    /// The files of one save of a world folder, written all or none: see `commit`.
-    Batch(PathBuf, Vec<(PathBuf, Data)>),
+    /// Save number `id` of a world folder, written all or none: see `commit`.
+    Batch(u64, PathBuf, Vec<(PathBuf, Data)>),
     /// Retries what failed and replies once everything before it is written.
     Flush(std::sync::mpsc::Sender<io::Result<()>>),
 }
@@ -512,40 +513,74 @@ fn decode_journal(b: &[u8]) -> Option<Vec<(String, &[u8])>> {
     (at == b.len()).then_some(files)
 }
 
-/// Writes the files of one save so that a crash or power loss at any point
-/// leaves either the old save or the new one: the journal goes in place first
-/// (one atomic rename), then each file, then the journal goes. `recover`
-/// finishes a save the journal outlived.
-pub fn commit(dir: &Path, files: &[(PathBuf, Vec<u8>)]) -> io::Result<()> {
-    let journal = dir.join(JOURNAL);
-    write_atomic(&journal, &encode_journal(dir, files)?)?;
-    for (path, bytes) in files {
-        write_atomic(path, bytes)?;
-    }
-    match std::fs::remove_file(&journal) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
+/// Makes a folder's entries (renames, new files, removals) durable. Only
+/// Unix needs it; elsewhere the rename itself is.
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
 }
 
-/// Finishes the save a journal in `dir` holds, if any. Run before reading a world.
+/// Puts each file in place, then syncs every folder from each file's up to
+/// `dir` (new folders included), so all of them are on the card before the
+/// journal goes.
+fn install<'a>(dir: &Path, files: impl Iterator<Item = (PathBuf, &'a [u8])>) -> io::Result<()> {
+    let mut dirs = std::collections::BTreeSet::new();
+    for (path, bytes) in files {
+        write_atomic(&path, bytes)?;
+        let mut d = path.parent();
+        while let Some(p) = d {
+            if !p.starts_with(dir) {
+                break;
+            }
+            dirs.insert(p.to_path_buf());
+            d = p.parent();
+        }
+    }
+    for d in dirs.iter().rev() {
+        sync_dir(d)?;
+    }
+    Ok(())
+}
+
+fn drop_journal(dir: &Path) -> io::Result<()> {
+    match std::fs::remove_file(dir.join(JOURNAL)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    sync_dir(dir)
+}
+
+/// Writes the files of one save so that a crash or power loss at any point
+/// leaves either the old save or the new one: the journal goes in place first
+/// (one atomic rename, its folder synced), then each file (their folders
+/// synced), then the journal goes. `recover` finishes a save the journal
+/// outlived.
+pub fn commit(dir: &Path, files: &[(PathBuf, Vec<u8>)]) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    write_atomic(&dir.join(JOURNAL), &encode_journal(dir, files)?)?;
+    sync_dir(dir)?;
+    install(dir, files.iter().map(|(p, b)| (p.clone(), b.as_slice())))?;
+    drop_journal(dir)
+}
+
+/// Finishes the save a journal in `dir` holds, if any. A world must not be
+/// played or saved while this fails: its files may be half old, half new,
+/// and only the journal knows the rest.
 pub fn recover(dir: &Path) -> io::Result<()> {
-    let journal = dir.join(JOURNAL);
-    let bytes = match std::fs::read(&journal) {
+    let bytes = match std::fs::read(dir.join(JOURNAL)) {
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
     match decode_journal(&bytes) {
-        Some(files) => {
-            for (rel, data) in files {
-                write_atomic(&dir.join(rel), data)?;
-            }
-        }
+        Some(files) => install(dir, files.into_iter().map(|(rel, data)| (dir.join(rel), data)))?,
         // It went in place by a rename, so it is whole; one that is not is no save.
-        None => eprintln!("rustcraft: {} is unreadable; it is removed", journal.display()),
+        None => eprintln!("rustcraft: {} is unreadable; it is removed", dir.join(JOURNAL).display()),
     }
-    std::fs::remove_file(&journal)
+    drop_journal(dir)
 }
 
 /// Saves that could not be written yet, by world folder.
@@ -557,7 +592,11 @@ type Pending = Vec<(PathBuf, Vec<(PathBuf, Vec<u8>)>)>;
 pub struct Writer {
     tx: Option<std::sync::mpsc::Sender<Write>>,
     thread: Option<std::thread::JoinHandle<()>>,
-    error: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    error: Arc<std::sync::Mutex<Option<String>>>,
+    /// The number of the last save handed over, and of the last one on disk
+    /// with everything before it.
+    next: std::sync::atomic::AtomicU64,
+    done: Arc<std::sync::atomic::AtomicU64>,
 }
 
 fn try_commit(pending: &mut Pending, dir: PathBuf, files: Vec<(PathBuf, Vec<u8>)>) -> io::Result<()> {
@@ -572,23 +611,29 @@ fn try_commit(pending: &mut Pending, dir: PathBuf, files: Vec<(PathBuf, Vec<u8>)
 impl Writer {
     pub fn new() -> Writer {
         let (tx, rx) = std::sync::mpsc::channel::<Write>();
-        let error = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+        let error = Arc::new(std::sync::Mutex::new(None::<String>));
         let status = error.clone();
+        let done = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let written = done.clone();
         let thread = std::thread::Builder::new()
             .name("rustcraft-io".into())
             .spawn(move || {
                 let mut pending: Pending = Vec::new();
-                let report = |pending: &Pending, result: &io::Result<()>| {
+                let mut last = 0;
+                let report = |pending: &Pending, result: &io::Result<()>, last: u64| {
                     let mut status = status.lock().unwrap();
                     if pending.is_empty() {
                         *status = None;
+                        // Every save so far is on disk: failed ones went out with later ones.
+                        written.store(last, std::sync::atomic::Ordering::Release);
                     } else if let Err(e) = result {
                         *status = Some(e.to_string());
                     }
                 };
                 for w in rx {
                     match w {
-                        Write::Batch(dir, files) => {
+                        Write::Batch(id, dir, files) => {
+                            last = id;
                             let mut files: Vec<(PathBuf, Vec<u8>)> = files.into_iter().map(|(p, d)| (p, d.bytes())).collect();
                             // A failed save of this world goes first; newer files replace its.
                             if let Some(i) = pending.iter().position(|(d, _)| *d == dir) {
@@ -598,7 +643,7 @@ impl Writer {
                                 files = merged;
                             }
                             let result = try_commit(&mut pending, dir, files);
-                            report(&pending, &result);
+                            report(&pending, &result, last);
                         }
                         Write::Flush(reply) => {
                             let mut result = Ok(());
@@ -607,21 +652,28 @@ impl Writer {
                                     result = Err(e);
                                 }
                             }
-                            report(&pending, &result);
+                            report(&pending, &result, last);
                             let _ = reply.send(result);
                         }
                     }
                 }
             })
             .expect("io thread");
-        Writer { tx: Some(tx), thread: Some(thread), error }
+        Writer { tx: Some(tx), thread: Some(thread), error, next: std::sync::atomic::AtomicU64::new(0), done }
     }
 
-    /// Queues the files of one save of the world in `dir`.
-    pub fn save(&self, dir: PathBuf, files: Vec<(PathBuf, Data)>) {
+    /// Queues the files of one save of the world in `dir`; returns its number.
+    pub fn save(&self, dir: PathBuf, files: Vec<(PathBuf, Data)>) -> u64 {
+        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         if let Some(tx) = &self.tx {
-            let _ = tx.send(Write::Batch(dir, files));
+            let _ = tx.send(Write::Batch(id, dir, files));
         }
+        id
+    }
+
+    /// The number of the last save that is on disk with every one before it.
+    pub fn done(&self) -> u64 {
+        self.done.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Waits until every queued save is written, trying failed ones again; the
@@ -742,6 +794,20 @@ mod tests {
         assert_eq!(std::fs::read(d.join("player.txt")).unwrap(), b"player 2");
         assert!(!d.join(JOURNAL).exists());
         drop(w);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_journal_that_cannot_be_finished_stays() {
+        let d = scratch("stays");
+        let files = vec![(d.join("player.txt"), b"new".to_vec()), (d.join("columns/0.0/1.1.col"), b"col".to_vec())];
+        write_atomic(&d.join(JOURNAL), &encode_journal(&d, &files).unwrap()).unwrap();
+        std::fs::write(d.join("columns"), b"in the way").unwrap();
+        assert!(recover(&d).is_err());
+        assert!(d.join(JOURNAL).exists(), "the journal went with the save unfinished");
+        std::fs::remove_file(d.join("columns")).unwrap();
+        recover(&d).unwrap();
+        assert_eq!(std::fs::read(d.join("columns/0.0/1.1.col")).unwrap(), b"col");
         let _ = std::fs::remove_dir_all(d);
     }
 }

@@ -161,6 +161,14 @@ impl Game {
         let mut open = None;
         if let Some(c) = c {
             open = self.control(c, s, dt);
+        } else if !self.preview {
+            // Under the inventory the player still falls, breathes, burns
+            // and recovers from a hit; nothing they press reaches them.
+            let idle = self.idle.take();
+            if let Some(i) = &idle {
+                self.control(i, s, dt);
+            }
+            self.idle = idle;
         }
         let holds_wheat = self.player.held().id == it::WHEAT;
         let ctx = crate::mobs::Ctx {

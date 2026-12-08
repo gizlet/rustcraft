@@ -527,31 +527,38 @@ impl Entities {
             if s.arrow {
                 s.vel.y -= 16.0 * dt;
             }
-            let next = s.pos + s.vel * dt;
-            let (x, y, z) = next.floor_i();
-            if world.solid(x, y, z) {
-                if s.arrow {
-                    s.stuck = true;
-                } else {
-                    s.age = 99.0;
+            // In steps of at most a quarter block, so a fast arrow in a slow
+            // frame cannot pass through a wall or a creature.
+            let n = ((s.vel.len() * dt / 0.25).ceil() as usize).clamp(1, 64);
+            let step = s.vel * (dt / n as f32);
+            'path: for _ in 0..n {
+                let next = s.pos + step;
+                let (x, y, z) = next.floor_i();
+                if world.solid(x, y, z) {
+                    if s.arrow {
+                        s.stuck = true;
+                    } else {
+                        s.age = 99.0;
+                    }
+                    break;
                 }
-                continue;
-            }
-            s.pos = next;
-            if s.arrow {
-                for (mi, m) in self.mobs.iter().enumerate() {
-                    let (lo, hi) = m.aabb();
-                    if s.pos.x > lo.x - 0.1 && s.pos.x < hi.x + 0.1 && s.pos.y > lo.y && s.pos.y < hi.y && s.pos.z > lo.z - 0.1 && s.pos.z < hi.z + 0.1 {
-                        hits.push((mi, s.damage, s.vel));
+                s.pos = next;
+                if s.arrow {
+                    for (mi, m) in self.mobs.iter().enumerate() {
+                        let (lo, hi) = m.aabb();
+                        if s.pos.x > lo.x - 0.1 && s.pos.x < hi.x + 0.1 && s.pos.y > lo.y && s.pos.y < hi.y && s.pos.z > lo.z - 0.1 && s.pos.z < hi.z + 0.1 {
+                            hits.push((mi, s.damage, s.vel));
+                            s.age = 99.0;
+                            break 'path;
+                        }
+                    }
+                } else if cx.player_alive {
+                    let d = s.pos - (cx.player + v3(0.0, 0.9, 0.0));
+                    if d.x.abs() < 0.45 && d.y.abs() < 1.0 && d.z.abs() < 0.45 {
+                        events.push(Event::Attack { damage: 3.0, from: s.pos - s.vel, burn: 2.0 });
                         s.age = 99.0;
                         break;
                     }
-                }
-            } else if cx.player_alive {
-                let d = s.pos - (cx.player + v3(0.0, 0.9, 0.0));
-                if d.x.abs() < 0.45 && d.y.abs() < 1.0 && d.z.abs() < 0.45 {
-                    events.push(Event::Attack { damage: 3.0, from: s.pos - s.vel, burn: 2.0 });
-                    s.age = 99.0;
                 }
             }
         }

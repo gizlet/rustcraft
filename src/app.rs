@@ -70,6 +70,8 @@ pub struct App {
     title_sel: usize,
     worlds_sel: usize,
     world_action: Option<usize>,
+    /// Why the last world chosen could not be opened.
+    world_error: Option<String>,
     delete_armed: f32,
     new: NewWorld,
     pub time: f32,
@@ -113,6 +115,7 @@ impl App {
             title_sel: 0,
             worlds_sel: 0,
             world_action: None,
+            world_error: None,
             delete_armed: 0.0,
             new: NewWorld { name: String::new(), seed: String::new(), mode: Mode::Survival, difficulty: 1, look: 0, sel: 0 },
             time: 0.0,
@@ -612,7 +615,17 @@ impl App {
     }
 
     /// Opens a world and shows the loading screen.
+    /// A world whose last save cannot be finished stays closed: playing or
+    /// saving it could lose what only its journal holds.
     pub fn start(&mut self, info: WorldInfo) {
+        if let Err(e) = save::recover(&info.dir) {
+            eprintln!("rustcraft: could not finish the last save of {}: {e}", info.dir.display());
+            self.world_error = Some(fill(text::RECOVER_FAILED.get(), &[&e]));
+            self.worlds = save::list_worlds();
+            self.screen = Screen::Worlds;
+            return;
+        }
+        self.world_error = None;
         self.preview = None;
         self.world_action = None;
         let radius = self.settings.view_distance();
@@ -991,6 +1004,10 @@ impl App {
         }
         if self.worlds.is_empty() {
             p.text_center(text::NO_WORLDS.get(), w / 2.0, 260.0, 20.0, Weight::Regular, DIM);
+        }
+        if let Some(e) = &self.world_error {
+            let e = p.fit(e, pw - 48.0, 18.0, Weight::Regular);
+            p.text_center(&e, w / 2.0, h - 70.0, 18.0, Weight::Regular, BAD);
         }
         let a = self.controls.label(Button::A);
         let b = self.controls.label(Button::B);

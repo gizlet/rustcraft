@@ -47,7 +47,8 @@ fn repeat(held: f32, down: bool, dt: f32) -> (f32, bool) {
 }
 
 pub struct Controls {
-    input: device::Input,
+    /// None for `idle`.
+    input: Option<device::Input>,
     cur: [bool; BUTTONS],
     prev: [bool; BUTTONS],
     taps: [bool; BUTTONS],
@@ -70,13 +71,23 @@ pub struct Controls {
 }
 
 impl Controls {
+    /// Controls with nothing pressed and no devices, for the game to step
+    /// the player while a screen takes the buttons.
+    pub fn idle() -> Controls {
+        Controls::with(None, false)
+    }
+
     pub fn new() -> Controls {
         let swap = std::env::var("GIZLET_SWAP_AB").is_ok_and(|v| v == "1");
         let mut config = InputConfig::load_mapping();
         config.swap_ab(swap);
         let swap_ab = swap && !config.from_file;
+        Controls::with(Some(device::Input::new(config)), swap_ab)
+    }
+
+    fn with(input: Option<device::Input>, swap_ab: bool) -> Controls {
         Controls {
-            input: device::Input::new(config),
+            input,
             cur: [false; BUTTONS],
             prev: [false; BUTTONS],
             taps: [false; BUTTONS],
@@ -114,7 +125,8 @@ impl Controls {
         };
         #[cfg(not(all(target_os = "linux", feature = "gizlet-os")))]
         let read_time = time;
-        let frame = self.input.read(read_time, false);
+        let Some(input) = &mut self.input else { return };
+        let frame = input.read(read_time, false);
         self.update(&frame, dt);
     }
 
@@ -139,7 +151,7 @@ impl Controls {
         self.dpad = DIRS.map(|d| buttons[d as usize]);
         self.left = frame.mapped.sticks[0];
         self.right = frame.mapped.sticks[1];
-        let steer = STEER.max(self.input.config.deadzone[0]);
+        let steer = STEER.max(self.input.as_ref().map_or(0.0, |i| i.config.deadzone[0]));
         let raw = frame.mapped.raw[0];
         let mut menu = buttons;
         for (b, on) in [
