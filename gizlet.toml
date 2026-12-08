@@ -1,0 +1,79 @@
+id = "io.gizlet.gizcraft"
+version = "1.0.0"
+name = "Gizcraft"
+kind = "app"
+category = "game"
+description = "An original block survival sandbox: explore an endless world, mine, craft, farm, build, and make it through the night."
+subcategories = ["adventure", "simulation"]
+color = "#2E2A4F"
+license = "MIT"
+runtime = 1
+icon = "assets/icon.png"
+
+[descriptions]
+zh-CN = "原创方块生存沙盒：在无限大的世界里探索、挖矿、合成、种田、盖房子，熬过每一个夜晚。"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/gizcraft"
+
+[[packages]]
+target = "aarch64-apple-darwin"
+tier = "full"
+entry = "bin/gizcraft"
+
+[[packages]]
+target = "x86_64-apple-darwin"
+tier = "full"
+entry = "bin/gizcraft"
+
+[[packages]]
+target = "x86_64-pc-windows-msvc"
+tier = "full"
+entry = "bin/gizcraft.exe"
+
+[[controls]]
+button = "dpad"
+action = "Move (left stick too); right stick looks around"
+actions = { zh-CN = "移动（左摇杆也行）；右摇杆转视角" }
+
+[[controls]]
+button = "a"
+action = "Jump or confirm; double-tap to fly in Creative"
+actions = { zh-CN = "跳跃或确认；创造模式双击飞行" }
+
+[[controls]]
+button = "b"
+action = "Sneak (hold) or go back"
+actions = { zh-CN = "潜行（按住）或返回" }
+
+[[controls]]
+button = "x"
+action = "Inventory and crafting"
+actions = { zh-CN = "背包和合成" }
+
+[[controls]]
+button = "y"
+action = "Drop the held item"
+actions = { zh-CN = "扔出手里的物品" }
+
+[[controls]]
+button = "l"
+action = "L1 previous slot; L2 place, use or eat"
+actions = { zh-CN = "L1 快捷栏左移；L2 放置、使用、吃" }
+
+[[controls]]
+button = "r"
+action = "R1 next slot; R2 mine or attack"
+actions = { zh-CN = "R1 快捷栏右移；R2 挖掘、攻击" }
+
+[[controls]]
+button = "start"
+action = "Pause"
+actions = { zh-CN = "暂停" }
+
+[[controls]]
+button = "select"
+action = "Journal"
+actions = { zh-CN = "手册" }

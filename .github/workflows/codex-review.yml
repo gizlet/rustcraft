@@ -1,0 +1,61 @@
+name: Codex review
+
+# Reviews the pull-request diff with Codex and reports the `Codex Code Review`
+# check. It runs for a comment with a `/codex-review` line, posted by gizlet-bot
+# when the pull request is opened or updated, or by a writer to review again.
+# Runs on GitHub-hosted runners and never executes pull-request code.
+# See https://github.com/gizlet/.github.
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pull_request_number:
+        description: Open pull request to review.
+        required: false
+        default: ''
+        type: string
+      head_sha:
+        description: Expected pull-request head; a moved head is skipped.
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    # Every new comment starts this workflow; only one with a /codex-review line goes on.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.pull_request_number != '')
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request
+          && contains(github.event.comment.body, '/codex-review'))
+    concurrency:
+      group: codex-review-${{ inputs.pull_request_number || github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      checks: write
+      contents: read
+      issues: write
+      pull-requests: write
+    uses: gizlet/.github/.github/workflows/codex-review.yml@latest
+    with:
+      pull_request_number: ${{ inputs.pull_request_number }}
+      head_sha: ${{ inputs.head_sha }}
+      review-instructions: >-
+        Gizcraft is an original block survival sandbox for Gizlet handhelds
+        (R36S and R36MAX2: RK3326, Mali-G31 through Panfrost, OpenGL ES 3.0,
+        1 GB RAM, 640x480 and 1024x768) and macOS and Windows, in Rust +
+        raylib with its own chunked voxel world, greedy meshing, lighting,
+        worker threads and save files. Focus on correctness of world
+        generation, meshing, collision and saves (a crash or power loss must
+        never corrupt a world), thread safety, GPU and CPU cost on low-end ARM
+        (triangles, draw calls, VBO updates that stall Panfrost), memory use,
+        GLSL ES 3.00 / GLSL 330 compatibility, unsafe FFI use with raylib, and
+        that every control works with a gamepad alone. Store art and audio
+        are binary files; the diff shows only that they changed, which is
+        expected and not a finding.
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

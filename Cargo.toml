@@ -1,0 +1,37 @@
+[package]
+name = "gizcraft"
+description = "Gizcraft: an original block survival sandbox for Gizlet handhelds, macOS and Windows, in Rust + raylib."
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.88"
+publish = false
+
+[[bin]]
+name = "gizcraft"
+path = "src/main.rs"
+
+[features]
+# Gizlet OS: link Gizlet runtime 1's libraylib.so.600 (DRM, OpenGL ES 3)
+# instead of letting raylib-sys build a desktop raylib. See build.rs.
+# The handheld's controls come from evdev through gizlet-device-input.
+gizlet-os = ["raylib-sys/nobuild", "rayui/gizlet-os", "gizlet-device-input/evdev"]
+
+[dependencies]
+raylib-sys = "6.0"
+rayui = { git = "https://github.com/gizlet/rayui", tag = "v0.4.1" }
+gizlet-device-input = { git = "https://github.com/gizlet/device-input", tag = "v1.4.2", features = ["raylib"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# World generation and meshing are slow without optimization; keep debug builds playable.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

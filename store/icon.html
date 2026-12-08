@@ -1,0 +1,93 @@
+<!doctype html>
+<!-- Gizcraft's Store icon: a crystal ore block and a crystal pickaxe drawn with the game's 16x16 pixel painters.
+     Capture: open at 512x512 (scripts/store-art.mjs). -->
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}canvas{display:block}</style></head>
+<body><canvas id="icon" width="512" height="512"></canvas>
+<script>
+(()=>{
+const DPR=1;
+function rng(seed){let h=2166136261;for(const c of seed)h=Math.imul(h^c.charCodeAt(0),16777619);return()=>{h=h+0x6D2B79F5|0;let t=Math.imul(h^h>>>15,1|h);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const hex=c=>{const n=parseInt(c.slice(1),16);return[n>>16,n>>8&255,n&255]};
+function px(g,x,y,c,k=1,a=1){if(x<0||y<0||x>15||y>15)return;const r=typeof c==='string'?hex(c):c;g.fillStyle=`rgba(${Math.min(255,r[0]*k)|0},${Math.min(255,r[1]*k)|0},${Math.min(255,r[2]*k)|0},${a})`;g.fillRect(x,y,1,1)}
+function noise(g,r,base,amp){const b=hex(base);for(let y=0;y<16;y++)for(let x=0;x<16;x++)px(g,x,y,b,1+(r()-.5)*amp)}
+function specks(g,r,col,n){for(let i=0;i<n;i++)px(g,r()*16|0,r()*16|0,col)}
+function line(g,x0,y0,x1,y1,c,k=1){const n=Math.max(Math.abs(x1-x0),Math.abs(y1-y0))||1;for(let i=0;i<=n;i++)px(g,Math.round(x0+(x1-x0)*i/n),Math.round(y0+(y1-y0)*i/n),c,k)}
+function blob(g,r,cx,cy,rx,ry,col,amp=.15){const b=hex(col);for(let y=0;y<16;y++)for(let x=0;x<16;x++){const dy=(y+.5-cy)/ry,d=((x+.5-cx)/rx)**2+dy*dy;if(d<1)px(g,x,y,b,(1.15-.3*(dy+1)/2)*(1+(r()-.5)*amp))}}
+function frame(g,col){for(let i=0;i<16;i++){px(g,i,0,col);px(g,i,15,col);px(g,0,i,col);px(g,15,i,col)}}
+const ore=col=>(g,r)=>{P.stone(g,r);for(let i=0;i<4;i++){const x=1+r()*12|0,y=1+r()*12|0;for(const[dx,dy]of[[0,0],[1,0],[0,1],[1,1],[2,1],[1,2]])if(r()<.78)px(g,x+dx,y+dy,col,.75+r()*.5)}};
+const logSide=(col,mark)=>(g,r)=>{const b=hex(col);for(let x=0;x<16;x++){const k=.82+r()*.3;for(let y=0;y<16;y++)px(g,x,y,b,k*(1+(r()-.5)*.1))}if(mark)for(let i=0;i<6;i++){const x=r()*13|0,y=r()*16|0;line(g,x,y,x+1+(r()*2|0),y,mark)}};
+const pick=col=>g=>{line(g,2,14,10,6,'#8A5E34');line(g,3,14,10,7,'#5A3A1E');for(let a=12;a<=78;a+=3){const t=a*Math.PI/180;px(g,Math.round(3+11.5*Math.cos(t)),Math.round(13-11.5*Math.sin(t)),col,1.15);px(g,Math.round(3+10.5*Math.cos(t)),Math.round(13-10.5*Math.sin(t)),col,.78)}};
+const sword=col=>g=>{line(g,5,10,13,2,col,1.2);line(g,6,10,14,2,col,.9);line(g,5,11,13,3,col,.7);line(g,3,8,7,12,'#5A3A1E');line(g,2,13,4,11,'#8A5E34');px(g,1,14,'#5A3A1E')};
+const ingot=col=>g=>{for(let x=5;x<=11;x++)px(g,x,6,col,1.35);for(let y=7;y<=9;y++)for(let x=4;x<=12;x++)px(g,x,y,col,x<6?.85:1);for(let x=3;x<=13;x++){px(g,x,10,col,.72);px(g,x,11,col,.55)}};
+const P={
+ dirt:(g,r)=>{noise(g,r,'#8B5E3C',.32);specks(g,r,'#6E4A2E',10)},
+ grass_top:(g,r)=>{noise(g,r,'#63A541',.28);specks(g,r,'#4E8A32',14)},
+ grass:(g,r)=>{P.dirt(g,r);const G=hex('#63A541');for(let x=0;x<16;x++){const d=3+(r()*3|0);for(let y=0;y<d;y++)px(g,x,y,G,1+(r()-.5)*.28)}},
+ stone:(g,r)=>{noise(g,r,'#8E9297',.2);for(let i=0;i<9;i++){const x=r()*15|0,y=r()*16|0;px(g,x,y,'#6F7378');px(g,x+1,y,'#74787D')}},
+ cobble:(g,r)=>{const s=[];for(let i=0;i<8;i++)s.push([r()*16,r()*16,.78+r()*.42]);const b=hex('#8A8E93');for(let y=0;y<16;y++)for(let x=0;x<16;x++){let a=99,c=99,k=1;for(const p of s)for(let ox=-16;ox<=16;ox+=16)for(let oy=-16;oy<=16;oy+=16){const d=Math.hypot(x+.5-p[0]-ox,y+.5-p[1]-oy);if(d<a){c=a;a=d;k=p[2]}else if(d<c)c=d}px(g,x,y,b,c-a<1.2?.55:k*(1+(r()-.5)*.12))}},
+ sand:(g,r)=>{noise(g,r,'#DDCB8F',.16);specks(g,r,'#C4B074',10)},
+ gravel:(g,r)=>{noise(g,r,'#8A837E',.5);specks(g,r,'#B3ACA6',12)},
+ snow:(g,r)=>{noise(g,r,'#EEF3F6',.07);specks(g,r,'#D6E2EA',8)},
+ bedrock:(g,r)=>noise(g,r,'#505056',.75),
+ log_oak:logSide('#7A5434'),log_birch:logSide('#E3DED2','#3A3632'),log_pine:logSide('#4E3524'),
+ log_top:(g,r)=>{for(let y=0;y<16;y++)for(let x=0;x<16;x++){const d=Math.max(Math.abs(x-7.5),Math.abs(y-7.5));px(g,x,y,d>6.6?'#6B4A2E':(d|0)%2?'#B88A55':'#C99D66',1+(r()-.5)*.1)}},
+ leaves:(g,r)=>{noise(g,r,'#4C8E35',.42);specks(g,r,'#2D5A20',26);specks(g,r,'#6DB04A',10)},
+ pine_leaves:(g,r)=>{noise(g,r,'#3A6B3A',.4);specks(g,r,'#22442A',24)},
+ planks:(g,r)=>{const b=hex('#B98A55');for(let y=0;y<16;y++){const seam=((y>>2)*7+3)%16;for(let x=0;x<16;x++)px(g,x,y,b,(y%4==3||x==seam?.68:1)*(1+(r()-.5)*.1))}},
+ glass:g=>{for(let y=0;y<16;y++)for(let x=0;x<16;x++){const e=x==0||y==0||x==15||y==15;px(g,x,y,'#C4E6F0',1,e?1:.2)}line(g,3,6,6,3,'#FFFFFF');line(g,4,9,9,4,'#F4FCFF')},
+ water:(g,r)=>{for(let y=0;y<16;y++)for(let x=0;x<16;x++)px(g,x,y,'#3A78C8',1+(r()-.5)*.12+((x+y*3)%11<2?.2:0),.86)},
+ lava:(g,r)=>{noise(g,r,'#D4511D',.3);for(let i=0;i<7;i++){const x=r()*14|0,y=r()*14|0;px(g,x,y,'#FFC23A');px(g,x+1,y,'#FFB02E');px(g,x,y+1,'#FF9A2A')}},
+ brick:(g,r)=>{const b=hex('#A04C38'),m=hex('#CFC2AE');for(let y=0;y<16;y++){const off=(y>>2)%2?4:0;for(let x=0;x<16;x++)px(g,x,y,(y%4==3||(x+off)%8==7)?m:b,1+(r()-.5)*.14)}},
+ stonebrick:(g,r)=>{const b=hex('#858A8F'),m=hex('#5E6267');for(let y=0;y<16;y++){const off=(y>>3)%2?8:0;for(let x=0;x<16;x++)px(g,x,y,(y%8==7||(x+off)%16==15)?m:b,1+(r()-.5)*.16)}},
+ basalt:(g,r)=>{const b=hex('#45464D');for(let x=0;x<16;x++){const k=.8+r()*.35;for(let y=0;y<16;y++)px(g,x,y,b,k*(1+(r()-.5)*.12))}},
+ workbench_top:(g,r)=>{P.planks(g,r);for(let i=0;i<16;i++){px(g,5,i,'#7A5634');px(g,10,i,'#7A5634');px(g,i,5,'#7A5634');px(g,i,10,'#7A5634')}frame(g,'#5E3F20')},
+ workbench:(g,r)=>{P.planks(g,r);for(let x=0;x<16;x++){px(g,x,0,'#5E3F20');px(g,x,1,'#8A6238')}for(let x=2;x<8;x++){px(g,x,5,'#A9AEB3');px(g,x,6,x%2?'#7D8287':'#A9AEB3')}line(g,12,4,12,12,'#5A3A1E');for(let x=10;x<=14;x++){px(g,x,3,'#9AA0A6');px(g,x,4,'#7D8287')}},
+ furnace:(g,r)=>{P.stonebrick(g,r);for(let y=8;y<14;y++)for(let x=4;x<12;x++)px(g,x,y,y>=12?'#F08A2A':'#1E1E22',y>=12?1+(r()-.5)*.3:1)},
+ chest:(g,r)=>{noise(g,r,'#A0703F',.14);frame(g,'#5E3F20');for(let i=0;i<16;i++)px(g,i,6,'#5E3F20');for(let y=5;y<9;y++){px(g,7,y,'#E8B83A');px(g,8,y,'#C9962A')}},
+ lamp:(g,r)=>{noise(g,r,'#F4D06A',.14);for(let i=0;i<16;i++){px(g,i,i,'#FFF0B8');px(g,15-i,i,'#FFF0B8')}frame(g,'#B8862E')},
+ wool:(g,r)=>{noise(g,r,'#ECEAE3',.1);for(let i=0;i<14;i++){const x=r()*15|0,y=r()*15|0;px(g,x,y,'#D2CFC6');px(g,x+1,y+1,'#D2CFC6')}},
+ ore_coal:ore('#2A2A2E'),ore_copper:ore('#D7834A'),ore_iron:ore('#D9B79A'),ore_gold:ore('#F2C744'),ore_crystal:ore('#B57BFF'),
+ stick:g=>{line(g,3,13,12,4,'#8A5E34');line(g,4,13,12,5,'#6B4524')},
+ coal:(g,r)=>{blob(g,r,8,9,5.6,4.6,'#38383E',.4);for(let i=0;i<6;i++)px(g,5+r()*6|0,6+r()*5|0,'#6A6A72')},
+ ingot_copper:ingot('#D7834A'),ingot_iron:ingot('#D8DCE0'),ingot_gold:ingot('#F2C744'),
+ crystal:g=>{for(let y=3;y<=13;y++){const w=y<=6?(y-3)*2+2:Math.round((13-y)*1.15)+1;for(let x=8-w/2|0;x<8+w/2;x++)px(g,x,y,'#B57BFF',y<=6?1.25:(x<8?1:.75))}px(g,6,5,'#FFFFFF');px(g,7,4,'#F4EAFF')},
+ pick_wood:pick('#B98A55'),pick_stone:pick('#9A9EA3'),pick_iron:pick('#DDE1E5'),pick_crystal:pick('#B57BFF'),
+ sword_stone:sword('#9A9EA3'),sword_iron:sword('#DDE1E5'),
+ apple:(g,r)=>{blob(g,r,8,9.5,5.2,5,'#D2382E');px(g,6,7,'#FF9A88');px(g,6,8,'#F26C5C');line(g,8,2,8,4,'#5A3A1E');px(g,9,3,'#4E9A34');px(g,10,3,'#4E9A34');px(g,10,2,'#62B044')},
+ bread:(g,r)=>{blob(g,r,8,9,6.8,3.8,'#C98B43');for(const[x,y]of[[5,7],[6,6],[8,7],[9,6],[11,7],[12,6]])px(g,x,y,'#8A5A26')},
+ torch:g=>{for(let y=6;y<16;y++){px(g,7,y,'#8A5E34');px(g,8,y,'#6B4524')}px(g,8,2,'#FFF2C0');px(g,7,3,'#FFE08A');px(g,8,3,'#FFC23A');px(g,7,4,'#FFC23A');px(g,8,4,'#FF9A2A');px(g,7,5,'#FF8A2A');px(g,8,5,'#E8642B')},
+ bow:g=>{for(let a=0;a<=90;a+=4){const t=a*Math.PI/180;px(g,Math.round(3+10*Math.cos(t)),Math.round(13-10*Math.sin(t)),'#8A5E34',1.1);px(g,Math.round(3+9*Math.cos(t)),Math.round(13-9*Math.sin(t)),'#6B4524')}line(g,3,3,13,13,'#D8D4CC')}
+};
+const TX={};
+function tex(n){if(!TX[n]){const c=document.createElement('canvas');c.width=c.height=16;P[n](c.getContext('2d'),rng(n));TX[n]=c}return TX[n]}
+const BL={grass:['grass_top','grass'],dirt:['dirt'],stone:['stone'],cobble:['cobble'],sand:['sand'],gravel:['gravel'],snow:['snow'],bedrock:['bedrock'],log_oak:['log_top','log_oak'],log_birch:['log_top','log_birch'],log_pine:['log_top','log_pine'],leaves:['leaves'],pine:['pine_leaves'],planks:['planks'],workbench:['workbench_top','workbench'],furnace:['stone','furnace'],chest:['chest'],glass:['glass'],brick:['brick'],stonebrick:['stonebrick'],basalt:['basalt'],water:['water'],lava:['lava'],lamp:['lamp'],wool:['wool'],ore_coal:['ore_coal'],ore_copper:['ore_copper'],ore_iron:['ore_iron'],ore_gold:['ore_gold'],ore_crystal:['ore_crystal']};
+const cube=(n,x,y,z,o={})=>({x,y,z,w:1,h:1,d:1,top:BL[n][0],side:BL[n][1]||BL[n][0],...o});
+const SH={top:0,px:.2,pz:.36};
+function drawBox(g,P3,W,b){const ex=[W/2,W/4],ez=[-W/2,W/4],dn=[0,W/2],m=(v,s)=>[v[0]*s,v[1]*s];
+ const fs=[['top',P3(b.x,b.y+b.h,b.z),m(ex,b.w),m(ez,b.d),b.top],['px',P3(b.x+b.w,b.y+b.h,b.z),m(ez,b.d),m(dn,b.h),b.side],['pz',P3(b.x,b.y+b.h,b.z+b.d),m(ex,b.w),m(dn,b.h),b.side]];
+ for(const[k,o,u,v,t]of fs){if(b.hide&&b.hide.includes(k))continue;g.setTransform(u[0]/16,u[1]/16,v[0]/16,v[1]/16,o[0],o[1]);g.globalAlpha=b.alpha||1;
+  if(t){g.imageSmoothingEnabled=false;g.drawImage(tex(t),0,0,16,16,-.2,-.2,16.4,16.4)}else{g.fillStyle=b.col;g.fillRect(-.2,-.2,16.4,16.4)}
+  if(SH[k]&&!b.glow){g.fillStyle=`rgba(24,18,40,${SH[k]})`;g.fillRect(-.2,-.2,16.4,16.4)}}
+ g.globalAlpha=1;g.setTransform(1,0,0,1,0,0)}
+function scene(cv,boxes,W0,pad,css=true){const W=W0*DPR,P0=(x,y,z)=>[(x-z)*W/2,(x+z)*W/4-y*W/2];let a=1e9,b=1e9,c=-1e9,d=-1e9;
+ for(const o of boxes)for(const X of[o.x,o.x+o.w])for(const Y of[o.y,o.y+o.h])for(const Z of[o.z,o.z+o.d]){const[p,q]=P0(X,Y,Z);a=Math.min(a,p);b=Math.min(b,q);c=Math.max(c,p);d=Math.max(d,q)}
+ const pd=pad*DPR;cv.width=Math.ceil(c-a+2*pd);cv.height=Math.ceil(d-b+2*pd);if(css)cv.style.width=cv.width/DPR+'px';
+ const P3=(x,y,z)=>{const[p,q]=P0(x,y,z);return[p-a+pd,q-b+pd]};const g=cv.getContext('2d');
+ const key=o=>o.x+o.w/2+o.y+o.h/2+o.z+o.d/2;
+ boxes.slice().sort((m,n)=>key(m)-key(n)||m.y-n.y).forEach(o=>drawBox(g,P3,W,o));
+ return{g,P3,W}}
+function icon(cv,n,size,pad){if(BL[n])scene(cv,[cube(n,0,0,0)],size,pad,false);else{cv.width=cv.height=16;cv.getContext('2d').drawImage(tex(n),0,0)}}
+
+const cv=document.getElementById('icon'),g=cv.getContext('2d');
+const bg=g.createLinearGradient(0,0,0,512);bg.addColorStop(0,'#2E2A4F');bg.addColorStop(1,'#141225');g.fillStyle=bg;g.fillRect(0,0,512,512);
+g.fillStyle='rgba(255,255,255,.05)';for(let y=0;y<512;y+=64)for(let x=(y/64)%2*32;x<512;x+=64)g.fillRect(x,y,32,32);
+const glow=g.createRadialGradient(256,250,20,256,250,250);glow.addColorStop(0,'rgba(170,110,255,.55)');glow.addColorStop(1,'rgba(170,110,255,0)');g.fillStyle=glow;g.fillRect(0,0,512,512);
+const off=document.createElement('canvas');
+scene(off,[cube('ore_crystal',0,0,0)],300,0,false);
+g.imageSmoothingEnabled=false;
+g.drawImage(off,Math.round(236-off.width/2),Math.round(236-off.height/2));
+g.save();g.translate(300,262);g.rotate(-0.08);g.drawImage(tex('pick_crystal'),0,0,208,208);g.restore();
+for(const[x,y,s]of[[92,96,10],[420,120,8],[110,400,8],[440,402,10],[70,250,6]]){g.fillStyle='#EBD9FF';g.fillRect(x-s/2,y-1,s,2);g.fillRect(x-1,y-s/2,2,s)}
+document.title='ready';
+})();
+</script></body></html>
