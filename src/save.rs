@@ -1,6 +1,6 @@
 //! Saves under `GIZLET_SAVE_DIR` (on a desktop without it: macOS
-//! `~/Library/Application Support/io.gizlet.gizcraft`, Windows
-//! `%LOCALAPPDATA%\Gizcraft\saves`, else `./save`).
+//! `~/Library/Application Support/io.gizlet.rustcraft`, Windows
+//! `%LOCALAPPDATA%\Rustcraft\saves`, else `./save`).
 //!
 //! ```text
 //! settings.txt
@@ -25,11 +25,11 @@ pub fn root() -> PathBuf {
     }
     if cfg!(target_os = "macos") {
         if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join("Library/Application Support/io.gizlet.gizcraft");
+            return PathBuf::from(home).join("Library/Application Support/io.gizlet.rustcraft");
         }
     } else if cfg!(windows) {
         if let Some(base) = std::env::var_os("LOCALAPPDATA") {
-            return PathBuf::from(base).join("Gizcraft").join("saves");
+            return PathBuf::from(base).join("Rustcraft").join("saves");
         }
     }
     PathBuf::from("save")
@@ -436,7 +436,7 @@ pub fn read_column(dir: &Path, cx: i32, cz: i32) -> Option<(Column, ColumnExtra)
     match decode_column(&bytes) {
         Some(c) => Some(c),
         None => {
-            eprintln!("gizcraft: column {cx},{cz} is unreadable and will be generated again");
+            eprintln!("rustcraft: column {cx},{cz} is unreadable and will be generated again");
             None
         }
     }
@@ -460,14 +460,14 @@ impl Writer {
     pub fn new() -> Writer {
         let (tx, rx) = std::sync::mpsc::channel::<Write>();
         let thread = std::thread::Builder::new()
-            .name("gizcraft-io".into())
+            .name("rustcraft-io".into())
             .spawn(move || {
                 let mut last: io::Result<()> = Ok(());
                 for w in rx {
                     match w {
                         Write::File(path, bytes) => {
                             if let Err(e) = write_atomic(&path, &bytes) {
-                                eprintln!("gizcraft: could not write {}: {e}", path.display());
+                                eprintln!("rustcraft: could not write {}: {e}", path.display());
                                 last = Err(e);
                             }
                         }

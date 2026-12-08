@@ -341,7 +341,7 @@ impl Audio {
         }
         let (tx, rx) = channel();
         std::thread::Builder::new()
-            .name("gizcraft-music".into())
+            .name("rustcraft-music".into())
             .spawn(move || {
                 for seed in 0..3u64 {
                     if tx.send(compose(seed + 11, 75.0)).is_err() {

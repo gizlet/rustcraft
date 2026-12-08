@@ -159,7 +159,7 @@ impl Prog {
         let fs = CString::new(format!("{}{}{}", header(true), defines, fs)).unwrap();
         let id = unsafe { ffi::rlLoadShaderProgram(vs.as_ptr(), fs.as_ptr()) };
         if id == 0 {
-            eprintln!("gizcraft: a shader failed to compile");
+            eprintln!("rustcraft: a shader failed to compile");
         }
         let mut locs = HashMap::new();
         for n in names {

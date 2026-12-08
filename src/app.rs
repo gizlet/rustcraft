@@ -313,11 +313,19 @@ impl App {
                 &[crate::mobs::Kind::Hornox, crate::mobs::Kind::Puffbird, crate::mobs::Kind::Fluffle]
             };
             for (i, k) in kinds.iter().enumerate() {
-                let d = 7.0 + i as f32 * 3.0;
-                let side = (i as f32 - 1.0) * 3.0;
+                let d = 5.0 + i as f32 * 2.5;
+                let side = (i as f32 - 1.0) * 2.5;
                 let at = p + v3(f.x, 0.0, f.z).norm() * d + v3(-f.z, 0.0, f.x).norm() * side;
                 let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
-                if let Some(y) = g.world.ground(x, z) {
+                // The first ground below any tree canopy; never a cave further down.
+                let floor = (1..crate::world::H - 2)
+                    .rev()
+                    .find(|&y| {
+                        let id = g.world.get(x, y, z);
+                        content::block(id).solid && !content::is_leaves(id) && !content::is_log(id)
+                    })
+                    .filter(|&y| crate::mobs::standable(&g.world, x, y + 1, z));
+                if let Some(y) = floor {
                     let up = if *k == crate::mobs::Kind::Wisp { 3.0 } else { 1.0 };
                     let m = g.ents.spawn(*k, v3(at.x, y as f32 + up, at.z), &mut g.rng);
                     m.yaw = g.player.yaw + 2.6;
@@ -591,7 +599,7 @@ impl App {
                     saved_at: save::now_secs(),
                 };
                 if let Err(e) = std::fs::create_dir_all(&info.dir).and_then(|_| info.write()) {
-                    eprintln!("gizcraft: could not create the world: {e}");
+                    eprintln!("rustcraft: could not create the world: {e}");
                     return;
                 }
                 self.start(info);
@@ -846,7 +854,7 @@ impl App {
         if let Some(mut g) = self.game.take() {
             g.mark_all_things();
             if let Err(e) = g.save(true) {
-                eprintln!("gizcraft: saving failed: {e}");
+                eprintln!("rustcraft: saving failed: {e}");
             }
         }
         self.overlays.clear();
@@ -860,7 +868,7 @@ impl App {
         if let Some(g) = &mut self.game {
             g.mark_all_things();
             if let Err(e) = g.save(true) {
-                eprintln!("gizcraft: saving failed: {e}");
+                eprintln!("rustcraft: saving failed: {e}");
             }
         }
     }
@@ -916,7 +924,7 @@ impl App {
 
     fn logo(&mut self, cx: f32, cy: f32, size: f32) {
         let p = &mut self.painter;
-        let t = "Gizcraft";
+        let t = "Rustcraft";
         for (dy, c) in [(size * 0.14, 0x5A3A22u32), (size * 0.09, 0x8B5E3C), (size * 0.045, 0x5C9A3A)] {
             p.text_center(t, cx, cy + dy, size, Weight::Display, rgb(c));
         }

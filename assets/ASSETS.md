@@ -1,4 +1,8 @@
-# Gizlet Sans
+# Assets
+
+Rustcraft draws its textures, icons, creatures and sky in code (`src/art.rs`, `src/mobs.rs`, `store/icon.html`) and synthesizes its sounds and music (`src/audio.rs`). The one third-party asset is the font.
+
+## Gizlet Sans (`fonts/`)
 
 These files are the `share/fonts` folder of Gizlet OS Runtime 1, unchanged, from the image published with Gizlet OS v0.5.7:
 

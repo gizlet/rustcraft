@@ -23,7 +23,7 @@ pub struct Settings {
 /// The view distance the platform starts with: measured on an R36MAX2 with
 /// the benchmark flight (the largest of 3–5 that holds 60 frames per second).
 pub fn default_view() -> i32 {
-    if let Some(v) = std::env::var("GIZCRAFT_VIEW").ok().and_then(|v| v.parse().ok()) {
+    if let Some(v) = std::env::var("RUSTCRAFT_VIEW").ok().and_then(|v| v.parse().ok()) {
         return v;
     }
     if HANDHELD {
@@ -45,7 +45,7 @@ impl Default for Settings {
             music: 60,
             sound: 80,
             english: None,
-            perf: std::env::var("GIZCRAFT_PERF").is_ok_and(|v| v == "1"),
+            perf: std::env::var("RUSTCRAFT_PERF").is_ok_and(|v| v == "1"),
         }
     }
 }
@@ -114,7 +114,7 @@ impl Settings {
             self.perf as u8
         );
         if let Err(e) = save::write_atomic(&save::root().join("settings.txt"), text.as_bytes()) {
-            eprintln!("gizcraft: could not save settings: {e}");
+            eprintln!("rustcraft: could not save settings: {e}");
         }
     }
 }

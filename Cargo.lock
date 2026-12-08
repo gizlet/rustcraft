@@ -108,17 +108,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gizcraft"
-version = "1.0.0"
-dependencies = [
- "gizlet-device-input",
- "libc",
- "lz4_flex",
- "raylib-sys",
- "rayui",
-]
-
-[[package]]
 name = "gizlet-device-input"
 version = "1.4.2"
 source = "git+https://github.com/gizlet/device-input?tag=v1.4.2#e02811147e741d05b693f9f9082a602999cc44ac"
@@ -302,6 +291,17 @@ name = "rustc-hash"
 version = "2.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+
+[[package]]
+name = "rustcraft"
+version = "1.0.0"
+dependencies = [
+ "gizlet-device-input",
+ "libc",
+ "lz4_flex",
+ "raylib-sys",
+ "rayui",
+]
 
 [[package]]
 name = "serde"

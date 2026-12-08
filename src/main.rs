@@ -1,22 +1,22 @@
-//! Gizcraft: an original block survival sandbox for Gizlet handhelds, macOS
+//! Rustcraft: an original block survival sandbox for Gizlet handhelds, macOS
 //! and Windows, in Rust + raylib.
 //!
 //! Environment:
 //! - `GIZLET_SAVE_DIR`: where worlds and settings are kept.
 //! - `GIZLET_LANG`: `en` for English, `zh` for Chinese (the system's otherwise).
 //! - `GIZLET_INPUT_CONFIG`, `GIZLET_SWAP_AB=1`: the player's controls.
-//! - `GIZCRAFT_WINDOW=WxH`: the desktop window size.
-//! - `GIZCRAFT_VIEW=N`: the default view distance in columns.
-//! - `GIZCRAFT_SCALE=K`: the 3D resolution relative to the screen (0.4375 on
+//! - `RUSTCRAFT_WINDOW=WxH`: the desktop window size.
+//! - `RUSTCRAFT_VIEW=N`: the default view distance in columns.
+//! - `RUSTCRAFT_SCALE=K`: the 3D resolution relative to the screen (0.4375 on
 //!   the handheld, a 448×336 target on its 4:3 panels; 1 on a desktop).
-//! - `GIZCRAFT_PERF=1`: start with the performance panel.
-//! - `GIZCRAFT_SECONDS=N`: quit after N seconds.
-//! - `GIZCRAFT_BENCH=1`: the benchmark flight: a fixed seed and route for
+//! - `RUSTCRAFT_PERF=1`: start with the performance panel.
+//! - `RUSTCRAFT_SECONDS=N`: quit after N seconds.
+//! - `RUSTCRAFT_BENCH=1`: the benchmark flight: a fixed seed and route for
 //!   three minutes, then frame times, draw calls and triangles are printed.
-//! - `GIZCRAFT_CAPTURE=FILE.png`: render one picture and exit, with
-//!   `GIZCRAFT_SCENE` (`title`, `world`, `hud`, `inventory`, `cover`, `night`),
-//!   `GIZCRAFT_SEED`, `GIZCRAFT_POS=x,y,z`, `GIZCRAFT_LOOK=yaw,pitch`,
-//!   `GIZCRAFT_PHASE` (0–1 through the day) and `GIZCRAFT_SIZE=WxH`.
+//! - `RUSTCRAFT_CAPTURE=FILE.png`: render one picture and exit, with
+//!   `RUSTCRAFT_SCENE` (`title`, `world`, `hud`, `inventory`, `cover`, `night`),
+//!   `RUSTCRAFT_SEED`, `RUSTCRAFT_POS=x,y,z`, `RUSTCRAFT_LOOK=yaw,pitch`,
+//!   `RUSTCRAFT_PHASE` (0–1 through the day) and `RUSTCRAFT_SIZE=WxH`.
 
 mod app;
 mod art;
@@ -96,13 +96,13 @@ fn find_fonts() {
     }
 }
 
-/// Reads `GIZCRAFT_*` settings from `dev.env` in the save folder: on the
+/// Reads `RUSTCRAFT_*` settings from `dev.env` in the save folder: on the
 /// handheld the launcher starts the game without a shell to set them in.
 fn dev_env() {
     let Ok(text) = std::fs::read_to_string(save::root().join("dev.env")) else { return };
     for line in text.lines() {
         if let Some((k, v)) = line.trim().split_once('=') {
-            if k.starts_with("GIZCRAFT_") {
+            if k.starts_with("RUSTCRAFT_") {
                 std::env::set_var(k, v);
             }
         }
@@ -112,7 +112,7 @@ fn dev_env() {
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         let version = option_env!("GIZLET_APP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
-        println!("gizcraft {version}");
+        println!("rustcraft {version}");
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--spawn") {
@@ -127,9 +127,9 @@ fn main() {
     unsafe {
         libc::signal(libc::SIGTERM, on_term as *const () as usize);
     }
-    let capture = std::env::var("GIZCRAFT_CAPTURE").ok();
-    let bench = std::env::var("GIZCRAFT_BENCH").is_ok_and(|v| v == "1");
-    let size = env_pair("GIZCRAFT_SIZE").or(env_pair("GIZCRAFT_WINDOW"));
+    let capture = std::env::var("RUSTCRAFT_CAPTURE").ok();
+    let bench = std::env::var("RUSTCRAFT_BENCH").is_ok_and(|v| v == "1");
+    let size = env_pair("RUSTCRAFT_SIZE").or(env_pair("RUSTCRAFT_WINDOW"));
     let mut flags = 0u32;
     if capture.is_none() {
         flags |= F::FLAG_VSYNC_HINT as u32;
@@ -140,7 +140,7 @@ fn main() {
             flags |= F::FLAG_WINDOW_HIGHDPI as u32;
         }
     }
-    let hidden = capture.is_some() || std::env::var("GIZCRAFT_HIDDEN").is_ok_and(|v| v == "1");
+    let hidden = capture.is_some() || std::env::var("RUSTCRAFT_HIDDEN").is_ok_and(|v| v == "1");
     if hidden {
         flags |= F::FLAG_WINDOW_HIDDEN as u32;
         // Never become the frontmost app (no Dock icon, no focus) while capturing.
@@ -153,9 +153,9 @@ fn main() {
         ffi::SetTraceLogLevel(if KMS { ffi::TraceLogLevel::LOG_INFO } else { ffi::TraceLogLevel::LOG_WARNING } as i32);
         ffi::SetConfigFlags(flags);
         let (w, h) = if KMS { (0, 0) } else { size.map_or((960, 720), |(w, h)| (w as i32, h as i32)) };
-        ffi::InitWindow(w, h, c"Gizcraft".as_ptr());
+        ffi::InitWindow(w, h, c"Rustcraft".as_ptr());
         if !ffi::IsWindowReady() || ffi::rlGetShaderIdDefault() == 0 {
-            eprintln!("gizcraft: the display could not be opened");
+            eprintln!("rustcraft: the display could not be opened");
             std::process::exit(1);
         }
         if !KMS && size.is_none() && capture.is_none() {
@@ -179,13 +179,13 @@ fn main() {
     seed_text.push("←→ ×°%");
     let fonts = Fonts::new(seed_text);
     let painter = Painter::new(fonts, Theme::dark());
-    let audio = audio::Audio::new(capture.is_none() && !bench && std::env::var("GIZCRAFT_MUTE").map_or(true, |v| v != "1"));
-    let workers = env_num("GIZCRAFT_THREADS").unwrap_or_else(|| std::thread::available_parallelism().map_or(3, |n| n.get().saturating_sub(1).clamp(1, 3)));
+    let audio = audio::Audio::new(capture.is_none() && !bench && std::env::var("RUSTCRAFT_MUTE").map_or(true, |v| v != "1"));
+    let workers = env_num("RUSTCRAFT_THREADS").unwrap_or_else(|| std::thread::available_parallelism().map_or(3, |n| n.get().saturating_sub(1).clamp(1, 3)));
     let mut app = App::new(painter, audio, workers);
     app.apply_settings_public();
 
     // The handheld draws 3D at a lower resolution and scales it up.
-    let scale: f32 = env_num("GIZCRAFT_SCALE").unwrap_or(if KMS { 0.4375 } else { 1.0 });
+    let scale: f32 = env_num("RUSTCRAFT_SCALE").unwrap_or(if KMS { 0.4375 } else { 1.0 });
     let mut target: Option<(ffi::RenderTexture2D, i32, i32)> = None;
 
     if let Some(path) = &capture {
@@ -199,7 +199,7 @@ fn main() {
         return;
     }
     let mut bench_state = if bench { Some(Bench::start(&mut app)) } else { None };
-    let quit_after: Option<f64> = env_num("GIZCRAFT_SECONDS");
+    let quit_after: Option<f64> = env_num("RUSTCRAFT_SECONDS");
     let mut last = std::time::Instant::now();
     loop {
         if unsafe { ffi::WindowShouldClose() } || app.quit || TERM.load(Ordering::SeqCst) {
@@ -236,7 +236,7 @@ fn main() {
                 app.controls.captured = want;
             }
         }
-        draw_frame(&mut app, &mut target, scale);
+        draw_frame(&mut app, &mut target, scale, None);
         app.frame_ms = app.frame_ms * 0.9 + work.elapsed().as_secs_f32() * 1000.0 * 0.1;
         if let Some(b) = &mut bench_state {
             b.record(&app, work.elapsed().as_secs_f32() * 1000.0, dt * 1000.0);
@@ -257,7 +257,7 @@ fn main() {
     }
 }
 
-fn draw_frame(app: &mut App, target: &mut Option<(ffi::RenderTexture2D, i32, i32)>, scale: f32) {
+fn draw_frame(app: &mut App, target: &mut Option<(ffi::RenderTexture2D, i32, i32)>, scale: f32, shot: Option<&str>) {
     let (sw, sh) = unsafe { (ffi::GetScreenWidth(), ffi::GetScreenHeight()) };
     let time = app.time;
     let settings = app.settings.clone();
@@ -319,21 +319,32 @@ fn draw_frame(app: &mut App, target: &mut Option<(ffi::RenderTexture2D, i32, i32
         }
     }
     app.draw_ui();
+    // A capture reads this frame before it is swapped away.
+    if let Some(path) = shot {
+        unsafe {
+            ffi::rlDrawRenderBatchActive();
+            let image = ffi::LoadImageFromScreen();
+            if let Ok(c) = std::ffi::CString::new(path) {
+                ffi::ExportImage(image, c.as_ptr());
+            }
+            ffi::UnloadImage(image);
+        }
+    }
     unsafe { ffi::EndDrawing() };
 }
 
 /// Renders one picture for the Store or a check, then returns.
 fn run_capture(app: &mut App, path: &str) {
-    let scene = std::env::var("GIZCRAFT_SCENE").unwrap_or_else(|_| "world".into());
-    let seed: u64 = env_num("GIZCRAFT_SEED").unwrap_or(20261209);
+    let scene = std::env::var("RUSTCRAFT_SCENE").unwrap_or_else(|_| "world".into());
+    let seed: u64 = env_num("RUSTCRAFT_SEED").unwrap_or(20261209);
     let spawn = game::spawn_point(seed);
-    let pos = std::env::var("GIZCRAFT_POS").ok().and_then(|v| {
+    let pos = std::env::var("RUSTCRAFT_POS").ok().and_then(|v| {
         let p: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
         (p.len() == 3).then(|| math::v3(p[0], p[1], p[2]))
     });
-    let look = env_pair("GIZCRAFT_LOOK");
-    let phase: f64 = env_num("GIZCRAFT_PHASE").unwrap_or(if scene == "night" { 0.8 } else { 0.25 });
-    let dir = std::env::temp_dir().join(format!("gizcraft-capture-{}", std::process::id()));
+    let look = env_pair("RUSTCRAFT_LOOK");
+    let phase: f64 = env_num("RUSTCRAFT_PHASE").unwrap_or(if scene == "night" { 0.8 } else { 0.25 });
+    let dir = std::env::temp_dir().join(format!("rustcraft-capture-{}", std::process::id()));
     let info = save::WorldInfo {
         dir: dir.clone(),
         name: "Capture".into(),
@@ -344,7 +355,7 @@ fn run_capture(app: &mut App, path: &str) {
         time: phase * game::DAY,
         spawn,
         played: 1.0,
-        look: env_num("GIZCRAFT_LOOK_PRESET").unwrap_or(0),
+        look: env_num("RUSTCRAFT_LOOK_PRESET").unwrap_or(0),
         saved_at: 0,
     };
     if matches!(scene.as_str(), "title" | "worlds" | "new" | "keyboard") {
@@ -370,7 +381,7 @@ fn run_capture(app: &mut App, path: &str) {
     let mut settled = 0;
     while start.elapsed().as_secs() < 60 {
         app.capture_step(1.0 / 60.0);
-        draw_frame(app, &mut target, 1.0);
+        draw_frame(app, &mut target, 1.0, None);
         let ready = app.world_on_screen().is_none_or(|g| {
             let (d, a) = g.progress(g.radius);
             d >= a
@@ -383,14 +394,7 @@ fn run_capture(app: &mut App, path: &str) {
         }
     }
     app.capture_finish(&scene);
-    draw_frame(app, &mut target, 1.0);
-    unsafe {
-        let image = ffi::LoadImageFromScreen();
-        if let Ok(c) = std::ffi::CString::new(path) {
-            ffi::ExportImage(image, c.as_ptr());
-        }
-        ffi::UnloadImage(image);
-    }
+    draw_frame(app, &mut target, 1.0, Some(path));
     if let Some((t, _, _)) = target {
         unsafe { ffi::UnloadRenderTexture(t) };
     }
@@ -410,7 +414,7 @@ impl Bench {
         let seed = 42;
         let spawn = game::spawn_point(seed);
         let info = save::WorldInfo {
-            dir: std::env::temp_dir().join("gizcraft-bench"),
+            dir: std::env::temp_dir().join("rustcraft-bench"),
             name: "Bench".into(),
             seed,
             gen: 1,

@@ -43,7 +43,7 @@ impl Pool {
                 let shared = shared.clone();
                 let tx: Sender<Done> = tx.clone();
                 std::thread::Builder::new()
-                    .name(format!("gizcraft-worker-{i}"))
+                    .name(format!("rustcraft-worker-{i}"))
                     .spawn(move || worker(shared, tx))
                     .expect("worker thread")
             })
