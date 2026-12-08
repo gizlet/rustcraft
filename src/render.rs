@@ -449,9 +449,11 @@ impl Renderer {
             (view.eye.z.floor() as i32).div_euclid(16),
             (view.eye.y.floor() as i32).clamp(0, 127) / 16,
         );
-        let mut seen = HashSet::new();
+        // Each section by the faces it was entered through: one entrance may
+        // lead only to a dead end where another goes on, so each is followed.
+        let mut entered: HashMap<(i32, i32, i32), u8> = HashMap::new();
         let mut q = VecDeque::new();
-        seen.insert(start);
+        entered.insert(start, 0);
         q.push_back((start, 6usize));
         const DIRS: [(i32, i32, i32); 6] = [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0), (0, -1, 0)];
         // Section faces in mesh order: 0 +x, 1 −x, 2 +y, 3 −y, 4 +z, 5 −z.
@@ -474,18 +476,19 @@ impl Renderer {
                 if (start.0, start.1, start.2) != (cx, cz, sy) && to_n.dot(center - view.eye) < -16.0 {
                     continue;
                 }
-                if seen.contains(&n) {
+                let entry = OPP[face];
+                if entered.get(&n).is_some_and(|m| m & (1 << entry) != 0) {
                     continue;
                 }
                 let lo = v3((n.0 * 16) as f32, (n.2 * 16) as f32, (n.1 * 16) as f32) - base;
                 if !box_visible(frustum, lo, lo + v3(16.0, 16.0, 16.0)) {
                     continue;
                 }
-                seen.insert(n);
-                q.push_back((n, OPP[face]));
+                *entered.entry(n).or_insert(0) |= 1 << entry;
+                q.push_back((n, entry));
             }
         }
-        seen
+        entered.into_keys().collect()
     }
 
     /// Draws the terrain: opaque, cut-out, then water.

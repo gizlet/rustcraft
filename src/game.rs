@@ -244,6 +244,11 @@ pub struct Game {
     kept: HashMap<(i32, i32), Kept>,
     /// No buttons: the player under the inventory and death screens.
     pub(crate) idle: Option<crate::input::Controls>,
+    /// Columns whose file could not be read, with when to try again: they
+    /// stay unloaded (solid) rather than be generated over their file.
+    unreadable: HashMap<(i32, i32), std::time::Instant>,
+    /// Why part of the world could not be read, while some of it is not.
+    pub read_error: Option<String>,
     liquid_t: f32,
     lava_t: f32,
     tick_acc: f32,
@@ -306,6 +311,8 @@ impl Game {
             liquid: HashSet::new(),
             kept: HashMap::new(),
             idle: Some(crate::input::Controls::idle()),
+            unreadable: HashMap::new(),
+            read_error: None,
             liquid_t: 0.0,
             lava_t: 0.0,
             tick_acc: 0.0,
@@ -440,6 +447,15 @@ impl Game {
                     }
                     let things = extra.as_ref().is_some_and(|e| *e != ColumnExtra::default());
                     self.install(cx, cz, col, extra, from_disk, things);
+                    if self.unreadable.remove(&(cx, cz)).is_some() && self.unreadable.is_empty() {
+                        self.read_error = None;
+                    }
+                }
+                Done::Unreadable { cx, cz, error } => {
+                    self.loading.remove(&(cx, cz));
+                    eprintln!("rustcraft: column {cx},{cz} could not be read: {error}");
+                    self.unreadable.insert((cx, cz), std::time::Instant::now() + std::time::Duration::from_secs(5));
+                    self.read_error = Some(error);
                 }
                 Done::Built(built) => {
                     let key = (built.cx, built.cz);
@@ -492,7 +508,8 @@ impl Game {
                 let d = (cx - pcx).abs().max((cz - pcz).abs());
                 let dd = (cx - pcx) * (cx - pcx) + (cz - pcz) * (cz - pcz);
                 if !self.world.cols.contains_key(&(cx, cz)) {
-                    if !self.loading.contains(&(cx, cz)) {
+                    let waiting = self.unreadable.get(&(cx, cz)).is_some_and(|t| *t > std::time::Instant::now());
+                    if !self.loading.contains(&(cx, cz)) && !waiting {
                         want.push((dd * 2, cx, cz));
                     }
                 } else if d <= self.radius + 1 {
@@ -1294,8 +1311,9 @@ impl Game {
             if let Err(e) = self.save(false) {
                 self.save_error = Some(e);
             }
-        } else if self.save_error.is_some() {
-            self.save_error = self.writer.as_ref().and_then(|w| w.error());
+        } else if let Some(w) = &self.writer {
+            // A save that fails after it was handed over shows at once.
+            self.save_error = w.error();
         }
     }
 

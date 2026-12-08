@@ -19,6 +19,8 @@ pub enum Job {
 
 pub enum Done {
     Loaded { cx: i32, cz: i32, col: Column, extra: Option<save::ColumnExtra>, from_disk: bool },
+    /// The column's file exists but could not be loaded, and was left as it is.
+    Unreadable { cx: i32, cz: i32, error: String },
     Built(Built),
 }
 
@@ -107,10 +109,23 @@ fn worker(shared: Arc<(Mutex<Queue>, Condvar)>, tx: Sender<Done>) {
         };
         let done = match job {
             Job::Load { cx, cz, seed, dir } => {
-                let saved = dir.as_ref().and_then(|d| save::read_column(d, cx, cz));
+                let saved = match &dir {
+                    Some(d) => save::read_column(d, cx, cz),
+                    None => Ok(None),
+                };
+                let fresh = || Done::Loaded { cx, cz, col: crate::gen::generate(seed, cx, cz), extra: None, from_disk: false };
                 match saved {
-                    Some((col, extra)) => Done::Loaded { cx, cz, col, extra: Some(extra), from_disk: true },
-                    None => Done::Loaded { cx, cz, col: crate::gen::generate(seed, cx, cz), extra: None, from_disk: false },
+                    Ok(Some((col, extra))) => Done::Loaded { cx, cz, col, extra: Some(extra), from_disk: true },
+                    Ok(None) => fresh(),
+                    // A damaged file goes aside, kept, and the column starts over.
+                    Err(save::ReadError::Damaged) => match save::set_aside(dir.as_ref().unwrap(), cx, cz) {
+                        Ok(aside) => {
+                            eprintln!("rustcraft: column {cx},{cz} was damaged; it is kept as {} and generated again", aside.display());
+                            fresh()
+                        }
+                        Err(e) => Done::Unreadable { cx, cz, error: e.to_string() },
+                    },
+                    Err(e) => Done::Unreadable { cx, cz, error: e.to_string() },
                 }
             }
             Job::Build { cx, cz, rev, cols } => Done::Built(mesh::build(cx, cz, rev, &cols)),

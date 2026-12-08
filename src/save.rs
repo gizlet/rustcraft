@@ -435,15 +435,52 @@ pub fn decode_column(bytes: &[u8]) -> Option<(Column, ColumnExtra)> {
     Some((col, extra))
 }
 
-pub fn read_column(dir: &Path, cx: i32, cz: i32) -> Option<(Column, ColumnExtra)> {
-    let bytes = std::fs::read(column_path(dir, cx, cz)).ok()?;
-    match decode_column(&bytes) {
-        Some(c) => Some(c),
-        None => {
-            eprintln!("rustcraft: column {cx},{cz} is unreadable and will be generated again");
-            None
+/// Why a column file that exists could not be loaded.
+#[derive(Debug)]
+pub enum ReadError {
+    /// Reading it failed; it may work later.
+    Io(io::Error),
+    /// A later version of the game wrote it.
+    Newer,
+    /// It is damaged.
+    Damaged,
+}
+
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            ReadError::Io(e) => write!(f, "{e}"),
+            ReadError::Newer => write!(f, "written by a newer version"),
+            ReadError::Damaged => write!(f, "damaged"),
         }
     }
+}
+
+/// A saved column: `None` when it has no file (it is generated), an error
+/// when it has one that cannot be loaded (it must never be generated over).
+pub fn read_column(dir: &Path, cx: i32, cz: i32) -> Result<Option<(Column, ColumnExtra)>, ReadError> {
+    let bytes = match std::fs::read(column_path(dir, cx, cz)) {
+        Ok(b) => b,
+        // No such file: missing, or a folder on its way is not one.
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(None),
+        Err(e) => return Err(ReadError::Io(e)),
+    };
+    if bytes.len() >= 5 && &bytes[..4] == MAGIC && bytes[4] > 1 {
+        return Err(ReadError::Newer);
+    }
+    decode_column(&bytes).map(Some).ok_or(ReadError::Damaged)
+}
+
+/// Moves a damaged column file aside, keeping its bytes, so the column can
+/// be generated again without writing over it.
+pub fn set_aside(dir: &Path, cx: i32, cz: i32) -> io::Result<PathBuf> {
+    let path = column_path(dir, cx, cz);
+    let aside = path.with_extension(format!("col.damaged-{}", now_secs()));
+    std::fs::rename(&path, &aside)?;
+    if let Some(d) = path.parent() {
+        sync_dir(d)?;
+    }
+    Ok(aside)
 }
 
 // ---------------------------------------------------------------- the IO thread
@@ -808,6 +845,24 @@ mod tests {
         std::fs::remove_file(d.join("columns")).unwrap();
         recover(&d).unwrap();
         assert_eq!(std::fs::read(d.join("columns/0.0/1.1.col")).unwrap(), b"col");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn column_files_are_missing_unreadable_newer_or_damaged() {
+        let d = scratch("read");
+        assert!(matches!(read_column(&d, 0, 0), Ok(None)));
+        let path = column_path(&d, 0, 0);
+        std::fs::create_dir_all(&path).unwrap();
+        assert!(matches!(read_column(&d, 0, 0), Err(ReadError::Io(_))), "a folder in its place is a read error");
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, b"GZC1\x02later").unwrap();
+        assert!(matches!(read_column(&d, 0, 0), Err(ReadError::Newer)));
+        std::fs::write(&path, b"GZC1\x01garbage").unwrap();
+        assert!(matches!(read_column(&d, 0, 0), Err(ReadError::Damaged)));
+        let aside = set_aside(&d, 0, 0).unwrap();
+        assert!(!path.exists());
+        assert_eq!(std::fs::read(aside).unwrap(), b"GZC1\x01garbage");
         let _ = std::fs::remove_dir_all(d);
     }
 }

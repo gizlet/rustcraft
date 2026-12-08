@@ -278,6 +278,10 @@ pub fn hud(p: &mut Painter, icons: &Icons, game: &Game, stats: &Stats, fps: f32,
     if let Some(e) = &game.save_error {
         p.text_mid(&text::fill(text::SAVE_FAILED.get(), &[e]), 20.0, h - 120.0, 18.0, Weight::Bold, BAD);
     }
+    if let Some(e) = &game.read_error {
+        let msg = p.fit(&text::fill(text::READ_FAILED.get(), &[e]), w - 40.0, 18.0, Weight::Bold);
+        p.text_mid(&msg, 20.0, h - 146.0, 18.0, Weight::Bold, BAD);
+    }
     if perf {
         let pos = pl.body.pos;
         let lines = [

@@ -484,3 +484,78 @@ fn an_arrow_in_a_slow_frame_stops_at_a_wall() {
     assert!(shot.stuck, "the arrow flew on");
     assert!(shot.pos.x < (x + 2) as f32, "the arrow passed the wall (x {})", shot.pos.x);
 }
+
+/// Opens a saved world and streams until `done` holds (or fails after 20 s).
+fn open_until(dir: PathBuf, done: impl Fn(&Game) -> bool) -> Game {
+    let text = std::fs::read_to_string(dir.join("world.txt")).unwrap();
+    let mut g = Game::new(WorldInfo::parse(dir, &text).unwrap(), false, 2, 2, false);
+    let start = std::time::Instant::now();
+    while !done(&g) {
+        assert!(start.elapsed().as_secs() < 20, "it never happened");
+        g.stream();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    g
+}
+
+/// A world with an edit saved in the column east of the player's; that column's file.
+fn saved_edit(name: &str) -> (PathBuf, (i32, i32, i32), PathBuf) {
+    let mut g = world(name, Mode::Creative);
+    let mut pad = Pad::new();
+    settle(&mut g, &mut pad);
+    let (x, y, z) = g.player.body.pos.floor_i();
+    let spot = ((x.div_euclid(16) + 1) * 16 + 4, y + 3, z);
+    g.set_block(spot.0, spot.1, spot.2, b::GOLD_BLOCK, 0);
+    g.save(true).unwrap();
+    let file = save::column_path(&g.info.dir, spot.0.div_euclid(16), spot.2.div_euclid(16));
+    assert!(file.exists());
+    (g.info.dir.clone(), spot, file)
+}
+
+#[test]
+fn an_unreadable_column_stays_out_and_its_file_is_left_alone() {
+    let (dir, spot, file) = saved_edit("unreadable");
+    // A file from a newer version: never generated over, never written.
+    let newer = b"GZC1\x02from a later version".to_vec();
+    std::fs::write(&file, &newer).unwrap();
+    let mut g = open_until(dir.clone(), |g| g.read_error.is_some());
+    for _ in 0..200 {
+        g.stream();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(!g.world.loaded(spot.0, spot.2), "the column was generated over its file");
+    g.mark_all_things();
+    g.save(true).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), newer, "the file was written over");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_damaged_column_is_set_aside_and_generated_again() {
+    let (dir, spot, file) = saved_edit("damaged");
+    std::fs::write(&file, b"GZC1\x01damaged").unwrap();
+    let g = open_until(dir.clone(), |g| g.world.loaded(spot.0, spot.2));
+    assert!(g.read_error.is_none());
+    let kept = std::fs::read_dir(file.parent().unwrap()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".col.damaged-"));
+    assert!(kept, "the damaged file was not kept");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_save_that_fails_in_the_background_shows_at_once() {
+    let mut g = world("shows", Mode::Creative);
+    let mut pad = Pad::new();
+    settle(&mut g, &mut pad);
+    std::fs::write(g.info.dir.join("columns"), b"in the way").unwrap();
+    let (x, y, z) = g.player.body.pos.floor_i();
+    g.set_block(x + 2, y + 2, z, b::GOLD_BLOCK, 0);
+    g.save(false).unwrap();
+    let s = Settings::default();
+    let start = std::time::Instant::now();
+    while g.save_error.is_none() {
+        assert!(start.elapsed().as_secs() < 5, "the failed save never showed");
+        g.frame(None, &s, 1.0 / 60.0);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let _ = std::fs::remove_dir_all(&g.info.dir);
+}

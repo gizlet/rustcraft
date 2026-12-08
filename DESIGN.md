@@ -77,6 +77,8 @@ The IO thread encodes the columns and commits each batch in three steps. First t
 
 A batch that fails (a full card, for example) stays queued, is joined by later saves and is tried again with each. Its error shows on screen until it is written, and Save and quit stays in the game rather than lose it. Saving on the death screen reopens on the death screen.
 
+A column is generated only when it has no file. If its file cannot be read, or a newer version wrote it, the column stays out of the world (unloaded places are solid), the error shows, and it is tried again every few seconds. Its file is never written over. A damaged file is renamed `.col.damaged-<time>`, keeping its bytes, and the column is generated again.
+
 ## Tests
 
 `./scripts/dev.sh test` runs everything without a window. It covers the noise fingerprint, meshing, lighting, collision (including slow frames, arrows and doors), inventory and crafting rules, the save format, the journal, retried saves and columns kept until they are written, and replays of real play: walking, turning with the D-pad, digging and picking up, crafting the first pickaxe, smelting, water flow, a night attack, dying and respawning, and saving then loading a world with chests, dropped items and a held stack.
