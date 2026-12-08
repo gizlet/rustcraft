@@ -1,7 +1,7 @@
 [package]
 name = "rustcraft"
 description = "Rustcraft: an original block survival sandbox for Gizlet handhelds, macOS and Windows, in Rust + raylib."
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 license = "MIT"
 rust-version = "1.88"
