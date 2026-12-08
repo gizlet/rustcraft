@@ -767,6 +767,19 @@ pub static MILESTONES: [Milestone; 25] = [
     m(t("穿上全套晶石护甲", "Wear full crystal armor"), t("最硬的护甲。", "The toughest armor there is.")),
 ];
 
+/// Where a door's panel lies (0 +x, 1 −x, 2 +z, 3 −z edge of its block)
+/// for its state: the facing it was placed with, turned a quarter (+x → +z →
+/// −x → −z) when it is open.
+pub fn door_panel(state: u8) -> u8 {
+    const OPEN: [u8; 4] = [2, 3, 1, 0];
+    let facing = state & 3;
+    if state & 4 != 0 {
+        OPEN[facing as usize]
+    } else {
+        facing
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

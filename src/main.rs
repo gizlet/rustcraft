@@ -222,20 +222,6 @@ fn main() {
         } else {
             app.update(dt);
         }
-        // Hold the pointer while playing on a desktop.
-        if !KMS {
-            let want = app.wants_pointer() && unsafe { ffi::IsWindowFocused() };
-            if want != app.controls.captured {
-                unsafe {
-                    if want {
-                        ffi::DisableCursor();
-                    } else {
-                        ffi::EnableCursor();
-                    }
-                }
-                app.controls.captured = want;
-            }
-        }
         draw_frame(&mut app, &mut target, scale, None);
         app.frame_ms = app.frame_ms * 0.9 + work.elapsed().as_secs_f32() * 1000.0 * 0.1;
         if let Some(b) = &mut bench_state {

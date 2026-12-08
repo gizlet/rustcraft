@@ -9,7 +9,8 @@ use crate::math::{hash, v3, Rng, V3};
 use crate::mobs::{Entities, Event, Kind};
 use crate::player::Body;
 use crate::render::{Env, Renderer};
-use crate::save::{self, BlockEntity, ColumnExtra, Furnace, ItemSave, Mode, MobSave, WorldInfo, Writer};
+use crate::save::{self, BlockEntity, ColumnExtra, Data, Furnace, ItemSave, Mode, MobSave, WorldInfo, Writer};
+use std::path::PathBuf;
 use crate::world::{split, Slot, World, H, LIMIT, SEA, W};
 use std::collections::{HashMap, HashSet};
 
@@ -32,6 +33,8 @@ pub struct Player {
     pub hurt_cd: f32,
     pub hurt_flash: f32,
     pub inv: Inv,
+    /// The stack picked up in the inventory screen, saved with the player.
+    pub cursor: Stack,
     pub sel: usize,
     pub flying: bool,
     pub sprinting: bool,
@@ -49,6 +52,7 @@ pub struct Player {
     pub crystal_tools: u8,
     pub dead: bool,
     pub a_tap: f32,
+    pub fwd_tap: f32,
     pub drop_hold: f32,
     pub swing: f32,
     pub step_dist: f32,
@@ -73,6 +77,7 @@ impl Player {
             hurt_cd: 0.0,
             hurt_flash: 0.0,
             inv: Inv::default(),
+            cursor: Stack::EMPTY,
             sel: 0,
             flying: false,
             sprinting: false,
@@ -90,6 +95,7 @@ impl Player {
             crystal_tools: 0,
             dead: false,
             a_tap: 9.0,
+            fwd_tap: 9.0,
             drop_hold: 0.0,
             swing: 0.0,
             step_dist: 0.0,
@@ -131,6 +137,10 @@ impl Player {
                 s.push_str(&format!("armor {i} {} {} {}\n", st.id, st.n, st.dmg));
             }
         }
+        if !self.cursor.is_empty() {
+            let st = self.cursor;
+            s.push_str(&format!("cursor {} {} {}\n", st.id, st.n, st.dmg));
+        }
         s
     }
 
@@ -159,6 +169,12 @@ impl Player {
                 "crystal_tools" => self.crystal_tools = n(0) as u8,
                 "nights" => self.nights = n(0) as u32,
                 "bed" if nums.len() == 3 => self.bed = Some((n(0) as i32, n(1) as i32, n(2) as i32)),
+                "cursor" if nums.len() == 3 => {
+                    let st = Stack { id: n(0) as u16, n: n(1) as u8, dmg: n(2) as u16 };
+                    if content::item(st.id).is_some() {
+                        self.cursor = st;
+                    }
+                }
                 "slot" | "armor" if nums.len() == 4 => {
                     let st = Stack { id: n(1) as u16, n: n(2) as u8, dmg: n(3) as u16 };
                     if content::item(st.id).is_none() {
@@ -173,6 +189,10 @@ impl Player {
                 }
                 _ => {}
             }
+        }
+        // Saved while the inventory screen was open: back into the inventory.
+        if !self.cursor.is_empty() {
+            self.cursor = self.inv.add(self.cursor);
         }
     }
 }
@@ -239,6 +259,9 @@ impl Game {
         let spawn = info.spawn;
         let mut player = Player::new(v3(spawn.0 as f32 + 0.5, spawn.1 as f32 + 0.1, spawn.2 as f32 + 0.5));
         if !preview {
+            if let Err(e) = save::recover(&info.dir) {
+                eprintln!("rustcraft: could not finish the last save of {}: {e}", info.dir.display());
+            }
             if let Ok(text) = std::fs::read_to_string(info.dir.join("player.txt")) {
                 player.parse(&text);
             }
@@ -391,7 +414,8 @@ impl Game {
                     if (cx - pcx).abs() > keep || (cz - pcz).abs() > keep || self.world.cols.contains_key(&(cx, cz)) {
                         continue;
                     }
-                    self.world.cols.insert((cx, cz), Slot { col, light: None, modified: from_disk, dirty: false, rev: 1 });
+                    let things = extra.as_ref().is_some_and(|e| *e != ColumnExtra::default());
+                    self.world.cols.insert((cx, cz), Slot { col, light: None, modified: from_disk, dirty: false, things, rev: 1 });
                     if let Some(extra) = extra {
                         self.take_extra(cx, cz, extra);
                     }
@@ -428,8 +452,13 @@ impl Game {
         let far = self.radius + 4;
         let gone: Vec<(i32, i32)> =
             self.world.cols.keys().filter(|(cx, cz)| (cx - pcx).abs() > far || (cz - pcz).abs() > far).copied().collect();
+        let mut files = Vec::new();
         for key in gone {
-            self.unload(key);
+            self.unload(key, &mut files);
+        }
+        // An unloaded column is saved with the player, whose inventory may hold what it lost.
+        if !files.is_empty() {
+            self.save_files(files);
         }
         // Urgent rebuilds first (the player's edits).
         let urgent: Vec<(i32, i32)> = self.urgent.drain().collect();
@@ -500,16 +529,12 @@ impl Game {
         }
     }
 
-    fn unload(&mut self, key: (i32, i32)) {
+    fn unload(&mut self, key: (i32, i32), files: &mut Vec<(PathBuf, Data)>) {
         let extra = self.take_column_things(key);
         if let Some(slot) = self.world.cols.get_mut(&key) {
-            let has = !extra.blocks.is_empty() || !extra.mobs.is_empty() || !extra.items.is_empty();
-            if (slot.dirty || has) && !self.preview {
-                slot.modified = true;
-                slot.dirty = false;
-                if let Some(w) = &self.writer {
-                    w.write(save::column_path(&self.info.dir, key.0, key.1), save::encode_column(&slot.col, &extra));
-                }
+            let has = extra != ColumnExtra::default();
+            if (slot.dirty || has || slot.things) && !self.preview {
+                files.push((save::column_path(&self.info.dir, key.0, key.1), Data::Column(slot.col.clone(), extra)));
             }
         }
         self.world.cols.remove(&key);
@@ -1152,50 +1177,57 @@ impl Game {
 
     // ------------------------------------------------------------ saving
 
-    /// Saves changed columns, the world and the player. With `wait`, blocks
-    /// until everything is on disk and reports the first error.
+    /// Saves changed columns with the world and the player, as one batch
+    /// (see `save::commit`). With `wait`, blocks until it is on disk and
+    /// reports the error if it is not.
     pub fn save(&mut self, wait: bool) -> Result<(), String> {
-        if self.preview {
+        if self.preview || self.writer.is_none() {
             return Ok(());
         }
-        let Some(writer) = &self.writer else { return Ok(()) };
-        let mut budget = if wait { usize::MAX } else { 2 * 1024 * 1024 };
         let keys: Vec<(i32, i32)> = self.world.cols.iter().filter(|(_, s)| s.dirty).map(|(k, _)| *k).collect();
-        let mut extras = Vec::new();
-        for k in &keys {
-            extras.push(self.column_things(*k));
-        }
-        for (k, extra) in keys.into_iter().zip(extras) {
+        let mut files = Vec::new();
+        for k in keys {
+            let extra = self.column_things(k);
             let slot = self.world.cols.get_mut(&k).unwrap();
-            let bytes = save::encode_column(&slot.col, &extra);
-            if bytes.len() > budget {
-                break;
-            }
-            budget -= bytes.len();
             slot.dirty = false;
             slot.modified = true;
-            writer.write(save::column_path(&self.info.dir, k.0, k.1), bytes);
+            slot.things = extra != ColumnExtra::default();
+            files.push((save::column_path(&self.info.dir, k.0, k.1), Data::Column(slot.col.clone(), extra)));
         }
-        writer.write(self.info.dir.join("world.txt"), self.info.text().into_bytes());
-        writer.write(self.info.dir.join("player.txt"), self.player.text().into_bytes());
+        self.save_files(files);
+        let writer = self.writer.as_ref().unwrap();
         if wait {
             writer.flush().map_err(|e| e.to_string())?;
         }
+        self.save_error = writer.error();
         Ok(())
     }
 
-    /// Autosave every minute.
+    /// Queues `files` with the world and the player as one save.
+    fn save_files(&mut self, mut files: Vec<(PathBuf, Data)>) {
+        let Some(writer) = &self.writer else { return };
+        files.push((self.info.dir.join("world.txt"), Data::Bytes(self.info.text().into_bytes())));
+        files.push((self.info.dir.join("player.txt"), Data::Bytes(self.player.text().into_bytes())));
+        writer.save(self.info.dir.clone(), files);
+    }
+
+    /// Autosave every minute; a failed save shows until it is written.
     pub fn autosave(&mut self, dt: f32) {
         self.save_t += dt;
         if self.save_t >= 60.0 {
             self.save_t = 0.0;
+            self.mark_all_things();
             if let Err(e) = self.save(false) {
                 self.save_error = Some(e);
             }
+        } else if self.save_error.is_some() {
+            self.save_error = self.writer.as_ref().and_then(|w| w.error());
         }
     }
 
-    /// Saves every column whose creatures or items moved, too (on quit).
+    /// Marks for saving every column whose creatures, items or block
+    /// entities may have changed: those that hold some now, and those whose
+    /// file held some.
     pub fn mark_all_things(&mut self) {
         let mut keys = HashSet::new();
         for m in &self.ents.mobs {
@@ -1209,8 +1241,8 @@ impl Game {
         for k in self.bents.keys() {
             keys.insert((k.0.div_euclid(W), k.2.div_euclid(W)));
         }
-        for k in keys {
-            if let Some(s) = self.world.cols.get_mut(&k) {
+        for (k, s) in self.world.cols.iter_mut() {
+            if s.things || keys.contains(k) {
                 s.dirty = true;
             }
         }

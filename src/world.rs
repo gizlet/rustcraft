@@ -115,6 +115,8 @@ pub struct Slot {
     pub modified: bool,
     /// Changed since the last save.
     pub dirty: bool,
+    /// Its file holds block entities, creatures or items: when they go, it is written again.
+    pub things: bool,
     /// Bumped at each change; meshes built from an older revision are stale.
     pub rev: u32,
 }

@@ -125,6 +125,7 @@ impl Game {
         p.bow = 0.0;
         let at = p.body.pos + v3(0.0, 1.0, 0.0);
         let mut stacks: Vec<Stack> = p.inv.slots.iter_mut().chain(p.inv.armor.iter_mut()).map(|s| std::mem::replace(s, Stack::EMPTY)).collect();
+        stacks.push(std::mem::replace(&mut p.cursor, Stack::EMPTY));
         stacks.retain(|s| !s.is_empty());
         for s in stacks {
             let v = v3(self.rng.range(-2.0, 2.0), 3.0, self.rng.range(-2.0, 2.0));
@@ -233,21 +234,23 @@ impl Game {
         let inv = if s.invert_y { -1.0 } else { 1.0 };
         let curve = |v: f32| v.signum() * v.abs().powf(1.6);
         let p = &mut self.player;
-        p.yaw += curve(rx) * 2.6 * sens * dt + c.mouse.0 * 0.0024 * sens;
-        p.pitch -= (curve(ry) * 2.0 * sens * dt + c.mouse.1 * 0.0024 * sens) * inv;
+        // The D-pad turns: slowly at first for aiming, then at full speed.
+        let ramp = (0.4 + c.turn_held() * 2.0).min(1.0);
+        p.yaw += (curve(rx) * 2.6 + c.turn() * 2.2 * ramp) * sens * dt;
+        p.pitch -= curve(ry) * 2.0 * sens * dt * inv;
         p.pitch = p.pitch.clamp(-1.54, 1.54);
         // Hotbar.
-        if c.pressed(Button::L1) || c.wheel > 0.0 {
+        if c.pressed(Button::L1) {
             p.sel = (p.sel + 8) % 9;
             p.name_shown = 2.0;
             p.breaking = None;
         }
-        if c.pressed(Button::R1) || c.wheel < 0.0 {
+        if c.pressed(Button::R1) {
             p.sel = (p.sel + 1) % 9;
             p.name_shown = 2.0;
             p.breaking = None;
         }
-        if c.pressed(Button::R3) || c.mouse_middle_pressed {
+        if c.pressed(Button::R3) {
             p.third_person = !p.third_person;
         }
         p.name_shown = (p.name_shown - dt).max(0.0);
@@ -256,6 +259,16 @@ impl Game {
         let mag = mx.hypot(my).min(1.0);
         if c.pressed(Button::L3) {
             p.sprinting = !p.sprinting;
+        }
+        // Double-tapping forward on the D-pad sprints.
+        p.fwd_tap += dt;
+        if c.left == (0.0, 0.0) && c.pressed(Button::Up) {
+            if p.fwd_tap < 0.3 {
+                p.sprinting = true;
+                p.fwd_tap = 9.0;
+            } else {
+                p.fwd_tap = 0.0;
+            }
         }
         if mag > 0.92 && c.left != (0.0, 0.0) && my < -0.5 {
             p.stick_full += dt;

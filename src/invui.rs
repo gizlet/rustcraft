@@ -36,7 +36,6 @@ enum Target {
 pub struct InvUi {
     pub kind: Kind,
     focus: Target,
-    held: Stack,
     tab: usize,
     scroll: usize,
     hold: f32,
@@ -109,7 +108,7 @@ impl InvUi {
             Kind::Chest(_) => Target::Chest(0),
             Kind::Furnace(_) => Target::Furnace(0),
         };
-        InvUi { kind, focus, held: Stack::EMPTY, tab: 0, scroll: 0, hold: 0.0, bench }
+        InvUi { kind, focus, tab: 0, scroll: 0, hold: 0.0, bench }
     }
 
     /// The recipes on the current tab: makeable ones first.
@@ -403,9 +402,9 @@ impl InvUi {
                 if let Some(&id) = pal.get(i) {
                     let max = content::item(id).map_or(64, |d| d.stack);
                     if c.pressed(Button::A) {
-                        self.held = Stack::of(id, max);
+                        game.player.cursor = Stack::of(id, max);
                     } else if c.pressed(Button::Y) {
-                        self.held = Stack::of(id, 1);
+                        game.player.cursor = Stack::of(id, 1);
                     } else if c.pressed(Button::X) {
                         let s = game.player.sel;
                         game.player.inv.slots[s] = Stack::of(id, max);
@@ -426,53 +425,59 @@ impl InvUi {
     }
 
     fn click(&mut self, game: &mut Game, t: Target, half: bool) {
+        let mut held = game.player.cursor;
+        self.click_held(game, t, half, &mut held);
+        game.player.cursor = held;
+    }
+
+    fn click_held(&mut self, game: &mut Game, t: Target, half: bool, held: &mut Stack) {
         let mut s = self.get(game, t);
         if t == Target::Furnace(2) {
             // Output: take only.
-            if !s.is_empty() && (self.held.is_empty() || (self.held.joins(&s) && self.held.n as u16 + s.n as u16 <= s.max() as u16)) {
-                if self.held.is_empty() {
-                    self.held = s;
+            if !s.is_empty() && (held.is_empty() || (held.joins(&s) && held.n as u16 + s.n as u16 <= s.max() as u16)) {
+                if held.is_empty() {
+                    *held = s;
                 } else {
-                    self.held.n += s.n;
+                    held.n += s.n;
                 }
                 game.got(s);
                 self.set(game, t, Stack::EMPTY);
             }
             return;
         }
-        if self.held.is_empty() {
+        if held.is_empty() {
             if s.is_empty() {
                 return;
             }
             let take = if half { s.n.div_ceil(2) } else { s.n };
-            self.held = Stack { n: take, ..s };
+            *held = Stack { n: take, ..s };
             s.n -= take;
             self.set(game, t, s);
             return;
         }
-        if !self.accepts(t, &self.held) {
+        if !self.accepts(t, held) {
             return;
         }
         if s.is_empty() {
-            let put = if half { 1 } else { self.held.n };
+            let put = if half { 1 } else { held.n };
             let put = put.min(if matches!(t, Target::Armor(_)) { 1 } else { put });
-            self.set(game, t, Stack { n: put, ..self.held });
-            self.held.n -= put;
-            if self.held.n == 0 {
-                self.held = Stack::EMPTY;
+            self.set(game, t, Stack { n: put, ..*held });
+            held.n -= put;
+            if held.n == 0 {
+                *held = Stack::EMPTY;
             }
-        } else if s.joins(&self.held) {
+        } else if s.joins(held) {
             let room = s.max() - s.n;
-            let put = if half { 1.min(room) } else { room.min(self.held.n) };
+            let put = if half { 1.min(room) } else { room.min(held.n) };
             s.n += put;
-            self.held.n -= put;
-            if self.held.n == 0 {
-                self.held = Stack::EMPTY;
+            held.n -= put;
+            if held.n == 0 {
+                *held = Stack::EMPTY;
             }
             self.set(game, t, s);
         } else if !half {
-            let h = self.held;
-            self.held = s;
+            let h = *held;
+            *held = s;
             self.set(game, t, h);
         }
     }
@@ -572,12 +577,12 @@ impl InvUi {
     }
 
     pub fn close(&mut self, game: &mut Game) {
-        if !self.held.is_empty() {
-            let left = game.player.inv.add(self.held);
+        let held = std::mem::replace(&mut game.player.cursor, Stack::EMPTY);
+        if !held.is_empty() {
+            let left = game.player.inv.add(held);
             let at = game.player.eye();
             let dir = game.player.forward();
             game.ents.drop_item(left, at, dir * 3.0);
-            self.held = Stack::EMPTY;
         }
     }
 
@@ -715,9 +720,9 @@ impl InvUi {
             }
         }
         // The stack on the cursor follows the focus.
-        if !self.held.is_empty() {
+        if !game.player.cursor.is_empty() {
             if let Some(&(_, x, y, w, _)) = layout.iter().find(|e| e.0 == self.focus) {
-                hud::stack(p, icons, &self.held, x + w * 0.45, y - 22.0, 52.0);
+                hud::stack(p, icons, &game.player.cursor, x + w * 0.45, y - 22.0, 52.0);
             }
         }
         let a = ctl.label(Button::A);

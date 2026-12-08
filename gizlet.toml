@@ -41,8 +41,8 @@ entry = "bin/rustcraft.exe"
 
 [[controls]]
 button = "dpad"
-action = "Move (left stick too); right stick looks around"
-actions = { zh-CN = "移动（左摇杆也行）；右摇杆转视角" }
+action = "Walk and turn; tap up twice to sprint"
+actions = { zh-CN = "前后走、左右转身；连按两下上冲刺" }
 
 [[controls]]
 button = "a"

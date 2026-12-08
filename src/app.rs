@@ -619,7 +619,6 @@ impl App {
         self.game = Some(Game::new(info, false, radius, self.workers, true));
         self.screen = Screen::Loading;
         self.loading_t = 0.0;
-        self.controls.captured = false;
     }
 
     fn update_loading(&mut self, dt: f32) {
@@ -850,11 +849,17 @@ impl App {
     }
 
     /// Saves and goes back to the world list.
+    /// If the save fails, the game goes on with the error showing, and the
+    /// save waits to be tried again.
     pub fn save_and_quit(&mut self) {
         if let Some(mut g) = self.game.take() {
             g.mark_all_things();
             if let Err(e) = g.save(true) {
                 eprintln!("rustcraft: saving failed: {e}");
+                g.save_error = Some(e);
+                self.game = Some(g);
+                self.overlays.clear();
+                return;
             }
         }
         self.overlays.clear();
@@ -880,10 +885,6 @@ impl App {
             Screen::Title | Screen::Worlds | Screen::NewWorld => self.preview.as_mut(),
             Screen::Loading => None,
         }
-    }
-
-    pub fn wants_pointer(&self) -> bool {
-        self.screen == Screen::Playing && self.overlays.is_empty()
     }
 
     // -------------------------------------------------------------- drawing

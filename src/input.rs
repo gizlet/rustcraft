@@ -1,15 +1,14 @@
-//! The Gizlet buttons from gizlet-device-input: the keyboard, controllers and,
+//! Every control comes from gizlet-device-input: the keyboard, controllers and,
 //! on Gizlet OS, the handheld's own devices, through the player's mapping
-//! (`GIZLET_INPUT_CONFIG`), the defaults and the A/B setting. On a desktop the
-//! mouse also looks around and clicks (left mines, right places, the wheel
-//! changes the hotbar slot, the middle button switches the view).
+//! (`GIZLET_INPUT_CONFIG`), the defaults and the A/B setting. The mouse is not
+//! used.
 //!
-//! Default keys: arrows or WASD move; Space, Enter or K is A; Backspace or J is
-//! B; I is X; U is Y; Q and E are L1 and R1; Z and C are L2 and R2; P is Start;
-//! O is Select.
+//! Default keys: arrows or WASD are the D-pad, which walks forward and back and
+//! turns; R and F tilt the view (the right stick); Space, Enter or K is A;
+//! Backspace or J is B; I is X; U is Y; Q and E are L1 and R1; Z and C are L2
+//! and R2; P is Start; O is Select.
 
 use gizlet_device_input::{self as device, Frame, InputConfig};
-use raylib_sys as ffi;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -55,18 +54,10 @@ pub struct Controls {
     held_time: [f32; BUTTONS],
     held: [f32; 4],
     repeat: [bool; 4],
+    /// The D-pad itself, without the left stick steering it (for menus).
+    dpad: [bool; 4],
     pub left: (f32, f32),
     pub right: (f32, f32),
-    /// Mouse movement this frame, in pixels, while the pointer is captured.
-    pub mouse: (f32, f32),
-    pub wheel: f32,
-    pub mouse_left: bool,
-    pub mouse_right: bool,
-    mouse_left_prev: bool,
-    mouse_right_prev: bool,
-    pub mouse_middle_pressed: bool,
-    /// The pointer is held by the game (desktop, while playing).
-    pub captured: bool,
     swap_ab: bool,
     /// Some input arrived this frame.
     pub active: bool,
@@ -92,16 +83,9 @@ impl Controls {
             held_time: [0.0; BUTTONS],
             held: [0.0; 4],
             repeat: [false; 4],
+            dpad: [false; 4],
             left: (0.0, 0.0),
             right: (0.0, 0.0),
-            mouse: (0.0, 0.0),
-            wheel: 0.0,
-            mouse_left: false,
-            mouse_right: false,
-            mouse_left_prev: false,
-            mouse_right_prev: false,
-            mouse_middle_pressed: false,
-            captured: false,
             swap_ab,
             active: false,
             #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
@@ -132,7 +116,6 @@ impl Controls {
         let read_time = time;
         let frame = self.input.read(read_time, false);
         self.update(&frame, dt);
-        self.read_mouse();
     }
 
     /// Replays a scripted frame (tests and the benchmark flight).
@@ -140,13 +123,9 @@ impl Controls {
         self.prev = self.cur;
         self.cur = buttons;
         self.taps = [false; BUTTONS];
+        self.dpad = DIRS.map(|d| buttons[d as usize]);
         self.left = left;
         self.right = right;
-        self.mouse = (0.0, 0.0);
-        self.wheel = 0.0;
-        self.mouse_left = false;
-        self.mouse_right = false;
-        self.mouse_middle_pressed = false;
         for i in 0..BUTTONS {
             self.held_time[i] = if self.cur[i] { self.held_time[i] + dt } else { 0.0 };
         }
@@ -157,6 +136,7 @@ impl Controls {
 
     fn update(&mut self, frame: &Frame, dt: f32) {
         let mut buttons = frame.mapped.buttons;
+        self.dpad = DIRS.map(|d| buttons[d as usize]);
         self.left = frame.mapped.sticks[0];
         self.right = frame.mapped.sticks[1];
         let steer = STEER.max(self.input.config.deadzone[0]);
@@ -183,25 +163,6 @@ impl Controls {
         }
     }
 
-    fn read_mouse(&mut self) {
-        if cfg!(feature = "gizlet-os") {
-            return;
-        }
-        unsafe {
-            let d = ffi::GetMouseDelta();
-            self.mouse = if self.captured { (d.x, d.y) } else { (0.0, 0.0) };
-            self.wheel = ffi::GetMouseWheelMove();
-            self.mouse_left_prev = self.mouse_left;
-            self.mouse_right_prev = self.mouse_right;
-            self.mouse_left = ffi::IsMouseButtonDown(ffi::MouseButton::MOUSE_BUTTON_LEFT as i32);
-            self.mouse_right = ffi::IsMouseButtonDown(ffi::MouseButton::MOUSE_BUTTON_RIGHT as i32);
-            self.mouse_middle_pressed = ffi::IsMouseButtonPressed(ffi::MouseButton::MOUSE_BUTTON_MIDDLE as i32);
-        }
-        if self.mouse != (0.0, 0.0) || self.mouse_left || self.mouse_right {
-            self.active = true;
-        }
-    }
-
     pub fn down(&self, b: Button) -> bool {
         self.cur[b as usize]
     }
@@ -223,47 +184,46 @@ impl Controls {
         self.pressed(b) || DIRS.iter().position(|d| *d == b).is_some_and(|i| self.repeat[i])
     }
 
-    /// The left stick when pushed, else the D-pad (which is WASD on a keyboard).
+    /// Walking: the left stick when pushed (x strafes, y is back), else the
+    /// D-pad's up and down (WASD or the arrows on a keyboard).
     pub fn movement(&self) -> (f32, f32) {
         if self.left != (0.0, 0.0) {
             return self.left;
         }
-        let mut x = 0.0;
-        let mut y = 0.0;
-        if self.down(Button::Left) {
-            x -= 1.0;
-        }
-        if self.down(Button::Right) {
-            x += 1.0;
-        }
-        if self.down(Button::Up) {
-            y -= 1.0;
-        }
-        if self.down(Button::Down) {
-            y += 1.0;
-        }
-        let l = f32::hypot(x, y);
-        if l > 0.0 {
-            (x / l, y / l)
+        let y = self.dpad[1] as i32 - self.dpad[0] as i32;
+        (0.0, y as f32)
+    }
+
+    /// Turning with the D-pad: -1 left, 1 right.
+    pub fn turn(&self) -> f32 {
+        (self.dpad[3] as i32 - self.dpad[2] as i32) as f32
+    }
+
+    /// How long the D-pad has been held left or right.
+    pub fn turn_held(&self) -> f32 {
+        if self.dpad[2] {
+            self.held_for(Button::Left)
+        } else if self.dpad[3] {
+            self.held_for(Button::Right)
         } else {
-            (0.0, 0.0)
+            0.0
         }
     }
 
     pub fn mine(&self) -> bool {
-        self.down(Button::R2) || self.mouse_left
+        self.down(Button::R2)
     }
     pub fn mine_pressed(&self) -> bool {
-        self.pressed(Button::R2) || (self.mouse_left && !self.mouse_left_prev)
+        self.pressed(Button::R2)
     }
     pub fn use_down(&self) -> bool {
-        self.down(Button::L2) || self.mouse_right
+        self.down(Button::L2)
     }
     pub fn use_pressed(&self) -> bool {
-        self.pressed(Button::L2) || (self.mouse_right && !self.mouse_right_prev)
+        self.pressed(Button::L2)
     }
     pub fn use_released(&self) -> bool {
-        self.released(Button::L2) || (!self.mouse_right && self.mouse_right_prev)
+        self.released(Button::L2)
     }
 
     /// The label for a button after the A/B swap.

@@ -633,13 +633,8 @@ impl Mesher<'_> {
             }
             Shape::Door => {
                 let upper = st & 8 != 0;
-                let open = st & 4 != 0;
-                let mut facing = st & 3;
-                if open {
-                    facing = (facing + 1) & 3;
-                }
                 let tile = if upper { Tile::DoorHigh } else { Tile::DoorLow } as u8;
-                let (lo, hi) = match facing {
+                let (lo, hi) = match content::door_panel(st) {
                     0 => ([13, 0, 0], [16, 16, 16]),
                     1 => ([0, 0, 0], [3, 16, 16]),
                     2 => ([0, 0, 13], [16, 16, 16]),

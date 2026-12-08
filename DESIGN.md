@@ -55,7 +55,9 @@ The handheld's budget is about 22,000 triangles and 35 draw calls in a frame. Th
 
 ## Interface
 
-`src/app.rs` holds the screens (title, world list, new world, keyboard, game) and the overlays (pause, settings, journal, inventory, death). `src/invui.rs` lays out the inventory from the screen size in rayui's logical units, with the short side 720 high. On a 640×480 screen that is 960×720, and every panel is sized to fit it. The gamepad moves a focus between slots, recipes and tabs in all four directions; on a desktop the mouse works too.
+`src/app.rs` holds the screens (title, world list, new world, keyboard, game) and the overlays (pause, settings, journal, inventory, death). `src/invui.rs` lays out the inventory from the screen size in rayui's logical units, with the short side 720 high. On a 640×480 screen that is 960×720, and every panel is sized to fit it. The D-pad moves a focus between slots, recipes and tabs in all four directions.
+
+Every control comes through gizlet-device-input, with the player's mapping, and the mouse is not used. While playing, the left stick walks and strafes and the right stick looks. The D-pad walks forward and back and turns, so a keyboard alone can play: the device-input defaults give it the D-pad (WASD and the arrows) and the right stick's up and down (R and F), but no keys for turning.
 
 ## Saving
 
@@ -67,10 +69,12 @@ The handheld's budget is about 22,000 triangles and 35 draw calls in a frame. Th
 <save dir>/settings.txt
 ```
 
-The text files are `key value` lines; unknown keys are skipped, so an older version still reads a newer file. Only columns that were changed, or that hold chests, furnaces, creatures or dropped items, get a file: `GZC1`, then the column's blocks, block states, chests, furnaces, creatures and dropped items, compressed with LZ4. Every write goes to a temporary file, is synced, then renamed over the old one. The game saves every 60 seconds, on pause, on quit, and when Gizlet OS sends `SIGTERM`.
+The text files are `key value` lines; unknown keys are skipped, so an older version still reads a newer file. Only columns that were changed, or that hold chests, furnaces, creatures or dropped items, get a file: `GZC1`, then the column's blocks, block states, chests, furnaces, creatures and dropped items, compressed with LZ4. The game saves every 60 seconds, on pause, on quit, and when Gizlet OS sends `SIGTERM`. A stack held in the inventory screen is saved with the player and goes back into the inventory on loading.
+
+Each save is one batch: the changed columns, `world.txt` and `player.txt` together, so an item moved between a chest and the inventory is never in neither. A column that unloads goes out in a batch with the player too. The IO thread encodes the columns and commits the batch in three steps: the whole batch goes into `journal.bin` (written to a temporary file, synced and renamed into place), then each file the same way, then the journal is removed. Opening a world finishes a save whose journal is still there, so a crash or a flat battery at any moment leaves the old save or the new one. A batch that fails, on a full card for example, stays queued, is joined by later saves and is tried again with each; the error shows on screen until it is written, and Save and quit stays in the game rather than lose it.
 
 ## Tests
 
-`./scripts/dev.sh test` runs everything without a window. It covers the noise fingerprint, meshing, lighting, collision, inventory and crafting rules, the save format, and replays of real play: walking, digging and picking up, crafting the first pickaxe, smelting, water flow, a night attack, dying and respawning, and saving then loading a world.
+`./scripts/dev.sh test` runs everything without a window. It covers the noise fingerprint, meshing, lighting, collision (including slow frames and doors), inventory and crafting rules, the save format, the journal and retried saves, and replays of real play: walking, turning with the D-pad, digging and picking up, crafting the first pickaxe, smelting, water flow, a night attack, dying and respawning, and saving then loading a world with chests, dropped items and a held stack.
 
 `RUSTCRAFT_CAPTURE` renders one picture from a hidden window; `store/capture.sh` uses it to make the Store art.

@@ -156,6 +156,9 @@ pub fn list_worlds() -> Vec<WorldInfo> {
     let Ok(entries) = std::fs::read_dir(worlds_dir()) else { return out };
     for e in entries.flatten() {
         let dir = e.path();
+        if let Err(e) = recover(&dir) {
+            eprintln!("rustcraft: could not finish the last save of {}: {e}", dir.display());
+        }
         if let Ok(text) = std::fs::read_to_string(dir.join("world.txt")) {
             if let Some(w) = WorldInfo::parse(dir, &text) {
                 out.push(w);
@@ -444,56 +447,196 @@ pub fn read_column(dir: &Path, cx: i32, cz: i32) -> Option<(Column, ColumnExtra)
 
 // ---------------------------------------------------------------- the IO thread
 
+/// What one file of a save holds: bytes, or a column the IO thread encodes.
+pub enum Data {
+    Bytes(Vec<u8>),
+    Column(Column, ColumnExtra),
+}
+
+impl Data {
+    fn bytes(self) -> Vec<u8> {
+        match self {
+            Data::Bytes(b) => b,
+            Data::Column(c, e) => encode_column(&c, &e),
+        }
+    }
+}
+
 pub enum Write {
-    File(PathBuf, Vec<u8>),
-    /// Reply once everything before it is written.
+    /// The files of one save of a world folder, written all or none: see `commit`.
+    Batch(PathBuf, Vec<(PathBuf, Data)>),
+    /// Retries what failed and replies once everything before it is written.
     Flush(std::sync::mpsc::Sender<io::Result<()>>),
 }
 
-/// A thread that writes files in order, so saving never blocks a frame.
+/// The file in a world folder that holds a save until each of its files is in place.
+pub const JOURNAL: &str = "journal.bin";
+const JOURNAL_MAGIC: &[u8; 4] = b"GZJ1";
+
+fn encode_journal(dir: &Path, files: &[(PathBuf, Vec<u8>)]) -> io::Result<Vec<u8>> {
+    let mut out = JOURNAL_MAGIC.to_vec();
+    out.extend((files.len() as u32).to_le_bytes());
+    for (path, bytes) in files {
+        let rel = path.strip_prefix(dir).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a saved file outside its world"))?;
+        let rel = rel.to_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a file name that is not UTF-8"))?.replace('\\', "/");
+        out.extend((rel.len() as u16).to_le_bytes());
+        out.extend(rel.as_bytes());
+        out.extend((bytes.len() as u32).to_le_bytes());
+        out.extend(bytes);
+    }
+    Ok(out)
+}
+
+fn decode_journal(b: &[u8]) -> Option<Vec<(String, &[u8])>> {
+    let take = |at: &mut usize, n: usize| -> Option<&[u8]> {
+        let s = b.get(*at..*at + n)?;
+        *at += n;
+        Some(s)
+    };
+    let mut at = 0;
+    if take(&mut at, 4)? != JOURNAL_MAGIC {
+        return None;
+    }
+    let count = u32::from_le_bytes(take(&mut at, 4)?.try_into().ok()?);
+    let mut files = Vec::new();
+    for _ in 0..count {
+        let n = u16::from_le_bytes(take(&mut at, 2)?.try_into().ok()?) as usize;
+        let rel = std::str::from_utf8(take(&mut at, n)?).ok()?.to_string();
+        // Only plain names inside the world folder.
+        if rel.is_empty() || rel.starts_with('/') || rel.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
+            return None;
+        }
+        let n = u32::from_le_bytes(take(&mut at, 4)?.try_into().ok()?) as usize;
+        files.push((rel, take(&mut at, n)?));
+    }
+    (at == b.len()).then_some(files)
+}
+
+/// Writes the files of one save so that a crash or power loss at any point
+/// leaves either the old save or the new one: the journal goes in place first
+/// (one atomic rename), then each file, then the journal goes. `recover`
+/// finishes a save the journal outlived.
+pub fn commit(dir: &Path, files: &[(PathBuf, Vec<u8>)]) -> io::Result<()> {
+    let journal = dir.join(JOURNAL);
+    write_atomic(&journal, &encode_journal(dir, files)?)?;
+    for (path, bytes) in files {
+        write_atomic(path, bytes)?;
+    }
+    match std::fs::remove_file(&journal) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Finishes the save a journal in `dir` holds, if any. Run before reading a world.
+pub fn recover(dir: &Path) -> io::Result<()> {
+    let journal = dir.join(JOURNAL);
+    let bytes = match std::fs::read(&journal) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    match decode_journal(&bytes) {
+        Some(files) => {
+            for (rel, data) in files {
+                write_atomic(&dir.join(rel), data)?;
+            }
+        }
+        // It went in place by a rename, so it is whole; one that is not is no save.
+        None => eprintln!("rustcraft: {} is unreadable; it is removed", journal.display()),
+    }
+    std::fs::remove_file(&journal)
+}
+
+/// Saves that could not be written yet, by world folder.
+type Pending = Vec<(PathBuf, Vec<(PathBuf, Vec<u8>)>)>;
+
+/// Writes saves on its own thread. A save that fails stays queued, joined by
+/// later saves of the same world, and is tried again with the next one and
+/// at each flush; `error` says why while one waits.
 pub struct Writer {
     tx: Option<std::sync::mpsc::Sender<Write>>,
     thread: Option<std::thread::JoinHandle<()>>,
+    error: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+}
+
+fn try_commit(pending: &mut Pending, dir: PathBuf, files: Vec<(PathBuf, Vec<u8>)>) -> io::Result<()> {
+    let result = commit(&dir, &files);
+    if let Err(e) = &result {
+        eprintln!("rustcraft: could not save {}: {e}", dir.display());
+        pending.push((dir, files));
+    }
+    result
 }
 
 impl Writer {
     pub fn new() -> Writer {
         let (tx, rx) = std::sync::mpsc::channel::<Write>();
+        let error = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+        let status = error.clone();
         let thread = std::thread::Builder::new()
             .name("rustcraft-io".into())
             .spawn(move || {
-                let mut last: io::Result<()> = Ok(());
+                let mut pending: Pending = Vec::new();
+                let report = |pending: &Pending, result: &io::Result<()>| {
+                    let mut status = status.lock().unwrap();
+                    if pending.is_empty() {
+                        *status = None;
+                    } else if let Err(e) = result {
+                        *status = Some(e.to_string());
+                    }
+                };
                 for w in rx {
                     match w {
-                        Write::File(path, bytes) => {
-                            if let Err(e) = write_atomic(&path, &bytes) {
-                                eprintln!("rustcraft: could not write {}: {e}", path.display());
-                                last = Err(e);
+                        Write::Batch(dir, files) => {
+                            let mut files: Vec<(PathBuf, Vec<u8>)> = files.into_iter().map(|(p, d)| (p, d.bytes())).collect();
+                            // A failed save of this world goes first; newer files replace its.
+                            if let Some(i) = pending.iter().position(|(d, _)| *d == dir) {
+                                let (_, old) = pending.remove(i);
+                                let mut merged: Vec<_> = old.into_iter().filter(|(p, _)| !files.iter().any(|(q, _)| q == p)).collect();
+                                merged.append(&mut files);
+                                files = merged;
                             }
+                            let result = try_commit(&mut pending, dir, files);
+                            report(&pending, &result);
                         }
                         Write::Flush(reply) => {
-                            let _ = reply.send(std::mem::replace(&mut last, Ok(())));
+                            let mut result = Ok(());
+                            for (dir, files) in std::mem::take(&mut pending) {
+                                if let Err(e) = try_commit(&mut pending, dir, files) {
+                                    result = Err(e);
+                                }
+                            }
+                            report(&pending, &result);
+                            let _ = reply.send(result);
                         }
                     }
                 }
             })
             .expect("io thread");
-        Writer { tx: Some(tx), thread: Some(thread) }
+        Writer { tx: Some(tx), thread: Some(thread), error }
     }
 
-    pub fn write(&self, path: PathBuf, bytes: Vec<u8>) {
+    /// Queues the files of one save of the world in `dir`.
+    pub fn save(&self, dir: PathBuf, files: Vec<(PathBuf, Data)>) {
         if let Some(tx) = &self.tx {
-            let _ = tx.send(Write::File(path, bytes));
+            let _ = tx.send(Write::Batch(dir, files));
         }
     }
 
-    /// Waits until every queued file is written; the first error since the last flush.
+    /// Waits until every queued save is written, trying failed ones again; the
+    /// error of one that still fails.
     pub fn flush(&self) -> io::Result<()> {
         let (tx, rx) = std::sync::mpsc::channel();
         if let Some(q) = &self.tx {
             let _ = q.send(Write::Flush(tx));
         }
         rx.recv().unwrap_or(Ok(()))
+    }
+
+    /// Why a save is waiting to be written again, if one is.
+    pub fn error(&self) -> Option<String> {
+        self.error.lock().unwrap().clone()
     }
 }
 
@@ -542,5 +685,63 @@ mod tests {
         let again = WorldInfo::parse(PathBuf::from("x"), &w.text()).unwrap();
         assert_eq!(again.seed, 12345);
         assert_eq!(again.spawn, (1, 2, 3));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("rustcraft-save-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_save_cut_off_after_its_journal_is_finished_on_load() {
+        let d = scratch("journal");
+        std::fs::write(d.join("player.txt"), b"old player").unwrap();
+        let files = vec![(d.join("player.txt"), b"new player".to_vec()), (d.join("columns/0.0/3.4.col"), b"new column".to_vec())];
+        // The power went after the journal was in place, before any file.
+        write_atomic(&d.join(JOURNAL), &encode_journal(&d, &files).unwrap()).unwrap();
+        recover(&d).unwrap();
+        assert_eq!(std::fs::read(d.join("player.txt")).unwrap(), b"new player");
+        assert_eq!(std::fs::read(d.join("columns/0.0/3.4.col")).unwrap(), b"new column");
+        assert!(!d.join(JOURNAL).exists());
+        // Nothing to finish: nothing changes.
+        recover(&d).unwrap();
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_journal_cannot_write_outside_its_world() {
+        let mut b = JOURNAL_MAGIC.to_vec();
+        b.extend(1u32.to_le_bytes());
+        let rel = "../evil.txt";
+        b.extend((rel.len() as u16).to_le_bytes());
+        b.extend(rel.as_bytes());
+        b.extend(1u32.to_le_bytes());
+        b.push(b'x');
+        assert!(decode_journal(&b).is_none());
+    }
+
+    #[test]
+    fn a_failed_save_is_written_once_it_can_be() {
+        let d = scratch("retry");
+        // A file where the columns folder should be: the column cannot be written.
+        std::fs::write(d.join("columns"), b"in the way").unwrap();
+        let w = Writer::new();
+        let col = d.join("columns/0.0/1.1.col");
+        w.save(d.clone(), vec![(col.clone(), Data::Bytes(b"column".to_vec())), (d.join("player.txt"), Data::Bytes(b"player 1".to_vec()))]);
+        assert!(w.flush().is_err());
+        assert!(w.error().is_some());
+        // A later save of the same world carries the failed one's files along.
+        w.save(d.clone(), vec![(d.join("player.txt"), Data::Bytes(b"player 2".to_vec()))]);
+        assert!(w.flush().is_err());
+        std::fs::remove_file(d.join("columns")).unwrap();
+        w.flush().unwrap();
+        assert_eq!(w.error(), None);
+        assert_eq!(std::fs::read(&col).unwrap(), b"column");
+        assert_eq!(std::fs::read(d.join("player.txt")).unwrap(), b"player 2");
+        assert!(!d.join(JOURNAL).exists());
+        drop(w);
+        let _ = std::fs::remove_dir_all(d);
     }
 }

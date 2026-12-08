@@ -6,23 +6,24 @@ Install it from the Gizlet Store. [DESIGN.md](DESIGN.md) describes the game and 
 
 ## Controls
 
-| Button | Playing | In menus | Keyboard and mouse |
+| Button | Playing | In menus | Keyboard |
 | --- | --- | --- | --- |
-| Left stick, D-pad | Move; a full push for a second sprints | Move the focus | W A S D, arrows |
-| Right stick | Look around | | Mouse |
-| R2 | Mine or attack (hold) | | Left button, C |
-| L2 | Place, use, eat, draw the bow (hold) | | Right button, Z |
-| A | Jump, swim up; double-tap to fly in Creative | Confirm, pick up or put down | Space |
-| B | Sneak (hold); fly down | Back | Backspace |
+| Left stick | Move and strafe; a full push for a second sprints | Move the focus | |
+| D-pad | Up and down walk (tap up twice to sprint), left and right turn | Move the focus | W A S D, arrows |
+| Right stick | Look around | | R, F look up and down |
+| R2 | Mine or attack (hold) | | C |
+| L2 | Place, use, eat, draw the bow (hold) | | Z |
+| A | Jump, swim up; double-tap to fly in Creative | Confirm, pick up or put down | Space, Enter, K |
+| B | Sneak (hold); fly down | Back | Backspace, J |
 | X | Inventory and crafting | Move an item across | I |
 | Y | Drop the held item (hold: the stack) | Take half, put one | U |
-| L1, R1 | Hotbar slot | Recipe tab | Q, E, wheel |
+| L1, R1 | Hotbar slot | Recipe tab | Q, E |
 | L3 | Sprint on or off | | |
-| R3 | First or third person | | Middle button |
+| R3 | First or third person | | |
 | Start | Pause | | P |
 | Select | Journal | | O |
 
-Keys and buttons go through [gizlet-device-input](https://github.com/gizlet/device-input), so the player's mapping in the Launchers applies.
+Every key and button goes through [gizlet-device-input](https://github.com/gizlet/device-input), so the player's mapping in the Launchers applies; the keyboard column is its defaults. The game does not use the mouse.
 
 ## Building
 

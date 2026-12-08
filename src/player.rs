@@ -25,12 +25,8 @@ pub fn boxes(world: &World, x: i32, y: i32, z: i32, out: &mut Vec<(V3, V3)>) {
         Shape::Bed => out.push((v3(0.0, 0.0, 0.0), v3(1.0, 0.5625, 1.0))),
         Shape::Fence => out.push((v3(0.25, 0.0, 0.25), v3(0.75, 1.5, 0.75))),
         Shape::Door => {
-            let mut facing = st & 3;
-            if st & 4 != 0 {
-                facing = (facing + 1) & 3;
-            }
             let t = 3.0 / 16.0;
-            out.push(match facing {
+            out.push(match content::door_panel(st) {
                 0 => (v3(1.0 - t, 0.0, 0.0), v3(1.0, 1.0, 1.0)),
                 1 => (v3(0.0, 0.0, 0.0), v3(t, 1.0, 1.0)),
                 2 => (v3(0.0, 0.0, 1.0 - t), v3(1.0, 1.0, 1.0)),
@@ -113,7 +109,24 @@ impl Body {
 
     /// Moves by `vel * dt` one axis at a time, stopping at blocks. With
     /// `careful`, it will not step off an edge it stands on (sneaking).
+    /// Moves by the velocity for `dt`, in steps of at most 0.4 blocks so
+    /// that nothing passes through a block in a slow frame.
     pub fn step(&mut self, world: &World, dt: f32, careful: bool) {
+        let fastest = self.vel.x.abs().max(self.vel.y.abs()).max(self.vel.z.abs()) * dt;
+        let n = ((fastest / 0.4).ceil() as usize).clamp(1, 64);
+        let (mut bumped, mut landed) = (false, false);
+        for _ in 0..n {
+            self.step_once(world, dt / n as f32, careful);
+            bumped |= self.bumped;
+            landed |= self.on_ground;
+        }
+        self.bumped = bumped;
+        // Landing in one step counts for the frame: the later steps, with no
+        // fall left, do not touch the floor.
+        self.on_ground = landed;
+    }
+
+    fn step_once(&mut self, world: &World, dt: f32, careful: bool) {
         let mut buf = Vec::with_capacity(4);
         let e = 0.001;
         let was_on_ground = self.on_ground;
@@ -297,7 +310,7 @@ mod tests {
                         c.set(x, 63, z, b::STONE, 0);
                     }
                 }
-                w.cols.insert((cx, cz), Slot { col: c, light: None, modified: false, dirty: false, rev: 0 });
+                w.cols.insert((cx, cz), Slot { col: c, light: None, modified: false, dirty: false, things: false, rev: 0 });
             }
         }
         w
@@ -313,6 +326,42 @@ mod tests {
         }
         assert!(body.on_ground);
         assert!((body.pos.y - 64.0).abs() < 0.05, "y {}", body.pos.y);
+    }
+
+    #[test]
+    fn slow_frames_do_not_fall_through_a_thin_floor() {
+        let w = flat();
+        for dt in [0.05, 0.1] {
+            // Feet at y 66, falling at the terminal −60 blocks a second: one
+            // frame would carry them past the floor at y 63.
+            let mut body = Body::new(v3(0.5, 66.0, 0.5), 0.3, 1.8);
+            body.vel.y = -60.0;
+            body.step(&w, dt, false);
+            assert!(body.on_ground, "dt {dt}");
+            assert!((body.pos.y - 64.0).abs() < 0.05, "dt {dt}: y {}", body.pos.y);
+        }
+    }
+
+    #[test]
+    fn open_doors_turn_a_quarter_and_clear_the_doorway() {
+        let mut w = flat();
+        let mut out = Vec::new();
+        for facing in 0..4u8 {
+            w.set(2, 64, 2, b::DOOR, facing);
+            out.clear();
+            boxes(&w, 2, 64, 2, &mut out);
+            let (lo, hi) = out[0];
+            let closed_x = hi.x - lo.x < 0.5;
+            w.set(2, 64, 2, b::DOOR, facing | 4);
+            out.clear();
+            boxes(&w, 2, 64, 2, &mut out);
+            let (lo, hi) = out[0];
+            let open_x = hi.x - lo.x < 0.5;
+            assert_ne!(closed_x, open_x, "facing {facing}: an open door stays in the same plane");
+            // Open, it leaves a one-block corridor through the doorway free.
+            let thin = if open_x { hi.x - lo.x } else { hi.z - lo.z };
+            assert!(thin < 0.2, "facing {facing}");
+        }
     }
 
     #[test]

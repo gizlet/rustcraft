@@ -271,3 +271,80 @@ fn the_save_file_is_written_atomically() {
     assert!(!d.join("x.tmp").exists());
     let _ = std::fs::remove_dir_all(d);
 }
+
+/// Moves a dropped stack to the player and plays until it is picked up.
+fn pick_up(g: &mut Game, pad: &mut Pad, id: u16) {
+    let at = g.player.body.pos;
+    for i in g.ents.items.iter_mut().filter(|i| i.stack.id == id) {
+        i.body.pos = at;
+    }
+    run(g, pad, &[], 120);
+    assert!(!g.ents.items.iter().any(|i| i.stack.id == id), "the stack was not picked up");
+}
+
+fn reopen(g: Game) -> Game {
+    let dir = g.info.dir.clone();
+    drop(g);
+    let text = std::fs::read_to_string(dir.join("world.txt")).unwrap();
+    let mut g = Game::new(WorldInfo::parse(dir, &text).unwrap(), false, 2, 2, false);
+    load(&mut g);
+    g
+}
+
+#[test]
+fn a_picked_up_stack_stays_picked_up_after_saving() {
+    let mut g = world("pickup", Mode::Survival);
+    let mut pad = Pad::new();
+    settle(&mut g, &mut pad);
+    let p = g.player.body.pos;
+    g.ents.drop_item(Stack::of(it::BREAD, 3), p + v3(6.0, 1.0, 0.0), v3(0.0, 0.0, 0.0));
+    run(&mut g, &mut pad, &[], 60);
+    g.mark_all_things();
+    g.save(true).unwrap();
+    let mut g = reopen(g);
+    assert!(g.ents.items.iter().any(|i| i.stack.id == it::BREAD), "the dropped stack was not saved");
+    // Picked up, it leaves the column's file at the next save, which touches no block.
+    pick_up(&mut g, &mut pad, it::BREAD);
+    g.mark_all_things();
+    g.save(true).unwrap();
+    let g = reopen(g);
+    assert!(!g.ents.items.iter().any(|i| i.stack.id == it::BREAD), "the stack came back on the ground");
+    assert_eq!(g.player.inv.count_id(it::BREAD), 3);
+    let _ = std::fs::remove_dir_all(&g.info.dir);
+}
+
+#[test]
+fn a_stack_held_in_the_inventory_screen_is_saved() {
+    let mut g = world("cursor", Mode::Survival);
+    let mut pad = Pad::new();
+    settle(&mut g, &mut pad);
+    g.player.cursor = Stack::of(it::BREAD, 4);
+    // As on SIGTERM or closing the window with the inventory open.
+    g.mark_all_things();
+    g.save(true).unwrap();
+    let g = reopen(g);
+    assert_eq!(g.player.inv.count_id(it::BREAD), 4);
+    assert!(g.player.cursor.is_empty());
+    let _ = std::fs::remove_dir_all(&g.info.dir);
+}
+
+#[test]
+fn the_dpad_walks_forward_and_turns() {
+    let mut g = world("dpad", Mode::Creative);
+    let mut pad = Pad::new();
+    settle(&mut g, &mut pad);
+    let (yaw, start) = (g.player.yaw, g.player.body.pos);
+    run(&mut g, &mut pad, &[Button::Right], 30);
+    assert!(g.player.yaw > yaw + 0.3, "turned only {}", g.player.yaw - yaw);
+    let moved = g.player.body.pos - start;
+    assert!(moved.x.hypot(moved.z) < 0.1, "turning moved the player {moved:?}");
+    run(&mut g, &mut pad, &[Button::Left], 30);
+    assert!((g.player.yaw - yaw).abs() < 0.05, "left did not turn back");
+    // Forward goes where the player faces.
+    g.player.flying = true;
+    let start = g.player.body.pos;
+    run(&mut g, &mut pad, &[Button::Up], 60);
+    let moved = g.player.body.pos - start;
+    let facing = v3(g.player.yaw.sin(), 0.0, -g.player.yaw.cos());
+    assert!(moved.x * facing.x + moved.z * facing.z > 2.0, "forward moved {moved:?}");
+}
