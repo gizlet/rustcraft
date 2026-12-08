@@ -471,6 +471,16 @@ pub fn read_column(dir: &Path, cx: i32, cz: i32) -> Result<Option<(Column, Colum
     decode_column(&bytes).map(Some).ok_or(ReadError::Damaged)
 }
 
+/// The player's file: `None` when there is none yet (a new player), an
+/// error when it exists but cannot be read (it must not be saved over).
+pub fn read_player(dir: &Path) -> io::Result<Option<String>> {
+    match std::fs::read_to_string(dir.join("player.txt")) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// Moves a damaged column file aside, keeping its bytes, so the column can
 /// be generated again without writing over it.
 pub fn set_aside(dir: &Path, cx: i32, cz: i32) -> io::Result<PathBuf> {
@@ -525,6 +535,15 @@ fn encode_journal(dir: &Path, files: &[(PathBuf, Vec<u8>)]) -> io::Result<Vec<u8
     Ok(out)
 }
 
+/// Whether a journal path is plain names under the world folder, on every
+/// system: `/` between parts, no `.`, `..`, roots, drive letters or `\\`.
+fn inside_world(rel: &str) -> bool {
+    !rel.is_empty()
+        && !rel.contains(['\\', ':'])
+        && rel.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
+        && Path::new(rel).components().all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
 fn decode_journal(b: &[u8]) -> Option<Vec<(String, &[u8])>> {
     let take = |at: &mut usize, n: usize| -> Option<&[u8]> {
         let s = b.get(*at..*at + n)?;
@@ -540,8 +559,7 @@ fn decode_journal(b: &[u8]) -> Option<Vec<(String, &[u8])>> {
     for _ in 0..count {
         let n = u16::from_le_bytes(take(&mut at, 2)?.try_into().ok()?) as usize;
         let rel = std::str::from_utf8(take(&mut at, n)?).ok()?.to_string();
-        // Only plain names inside the world folder.
-        if rel.is_empty() || rel.starts_with('/') || rel.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
+        if !inside_world(&rel) {
             return None;
         }
         let n = u32::from_le_bytes(take(&mut at, 4)?.try_into().ok()?) as usize;
@@ -613,7 +631,13 @@ pub fn recover(dir: &Path) -> io::Result<()> {
         Err(e) => return Err(e),
     };
     match decode_journal(&bytes) {
-        Some(files) => install(dir, files.into_iter().map(|(rel, data)| (dir.join(rel), data)))?,
+        Some(files) => {
+            let files: Vec<(PathBuf, &[u8])> = files.into_iter().map(|(rel, data)| (dir.join(rel), data)).collect();
+            if files.iter().any(|(p, _)| !p.starts_with(dir)) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "a journal names a file outside its world"));
+            }
+            install(dir, files.into_iter())?
+        }
         // It went in place by a rename, so it is whole; one that is not is no save.
         None => eprintln!("rustcraft: {} is unreadable; it is removed", dir.join(JOURNAL).display()),
     }
@@ -864,5 +888,15 @@ mod tests {
         assert!(!path.exists());
         assert_eq!(std::fs::read(aside).unwrap(), b"GZC1\x01garbage");
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn journal_paths_stay_inside_the_world_on_every_system() {
+        for ok in ["player.txt", "columns/0.0/3.4.col"] {
+            assert!(inside_world(ok), "{ok}");
+        }
+        for bad in ["", "/etc/x", "../x", "a/../x", "a//b", "./x", "..\\x", "a\\b", "C:/x", "C:x", "\\\\server\\x"] {
+            assert!(!inside_world(bad), "{bad}");
+        }
     }
 }

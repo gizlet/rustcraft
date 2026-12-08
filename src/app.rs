@@ -418,7 +418,13 @@ impl App {
         if g.toasts.iter().any(|t| (t.life - 4.0).abs() < 0.0001) {
             self.audio.play(S::Chime, None);
         }
-        if g.player.dead && self.overlays.is_empty() {
+        // Death closes whatever screen was open, the inventory included.
+        if g.player.dead && !matches!(self.overlays.last(), Some(Overlay::Dead { .. })) {
+            for o in self.overlays.drain(..) {
+                if let Overlay::Inv(mut ui) = o {
+                    ui.close(g);
+                }
+            }
             self.overlays.push(Overlay::Dead { sel: 0 });
             return;
         }
@@ -618,9 +624,13 @@ impl App {
     /// A world whose last save cannot be finished stays closed: playing or
     /// saving it could lose what only its journal holds.
     pub fn start(&mut self, info: WorldInfo) {
-        if let Err(e) = save::recover(&info.dir) {
-            eprintln!("rustcraft: could not finish the last save of {}: {e}", info.dir.display());
-            self.world_error = Some(fill(text::RECOVER_FAILED.get(), &[&e]));
+        let refused = match save::recover(&info.dir) {
+            Err(e) => Some(fill(text::RECOVER_FAILED.get(), &[&e])),
+            Ok(()) => save::read_player(&info.dir).err().map(|e| fill(text::PLAYER_UNREADABLE.get(), &[&e])),
+        };
+        if let Some(why) = refused {
+            eprintln!("rustcraft: {} stays closed: {why}", info.dir.display());
+            self.world_error = Some(why);
             self.worlds = save::list_worlds();
             self.screen = Screen::Worlds;
             return;
@@ -638,6 +648,13 @@ impl App {
         self.loading_t += dt;
         let Some(g) = &mut self.game else { return };
         g.stream();
+        // A world that cannot finish loading can be left (nothing is saved).
+        if g.read_error.is_some() && self.controls.pressed(Button::B) {
+            self.game = None;
+            self.worlds = save::list_worlds();
+            self.screen = Screen::Worlds;
+            return;
+        }
         let r = g.radius.min(2);
         let (done, all) = g.progress(r);
         if done >= all {
@@ -1096,6 +1113,12 @@ impl App {
             let hop = (t.sin().max(0.0)) * 18.0;
             let colors = [0x5C9A3A, 0x8B5E3C, 0x8E9297, 0xB57BFF, 0xE8B83A];
             p.rect(w / 2.0 - 110.0 + i as f32 * 48.0, h * 0.64 - hop, 28.0, 28.0, 4.0, rgb(colors[i]));
+        }
+        if let Some(e) = self.game.as_ref().and_then(|g| g.read_error.as_ref()) {
+            let msg = p.fit(&fill(text::READ_FAILED.get(), &[e]), w - 80.0, 18.0, Weight::Bold);
+            p.text_center(&msg, w / 2.0, h * 0.76, 18.0, Weight::Bold, BAD);
+            let b = self.controls.label(Button::B);
+            hud::hints(p, &[(b, text::BACK.get())]);
         }
     }
 

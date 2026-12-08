@@ -286,9 +286,14 @@ impl Game {
     pub fn new(info: WorldInfo, preview: bool, radius: i32, workers: usize, gl: bool) -> Game {
         let spawn = info.spawn;
         let mut player = Player::new(v3(spawn.0 as f32 + 0.5, spawn.1 as f32 + 0.1, spawn.2 as f32 + 0.5));
+        // An unreadable player file is never saved over: the game opens
+        // without saving (App::start refuses such a world before this).
+        let mut unreadable = None;
         if !preview {
-            if let Ok(text) = std::fs::read_to_string(info.dir.join("player.txt")) {
-                player.parse(&text);
+            match save::read_player(&info.dir) {
+                Ok(Some(text)) => player.parse(&text),
+                Ok(None) => {}
+                Err(e) => unreadable = Some(e.to_string()),
             }
         }
         if info.mode == Mode::Creative {
@@ -303,7 +308,7 @@ impl Game {
             player,
             renderer: if gl { Some(Renderer::new()) } else { None },
             pool: Pool::new(workers),
-            writer: if preview { None } else { Some(Writer::new()) },
+            writer: if preview || unreadable.is_some() { None } else { Some(Writer::new()) },
             loading: HashSet::new(),
             building: HashMap::new(),
             built: HashMap::new(),
@@ -325,7 +330,7 @@ impl Game {
             toasts: Vec::new(),
             sleeping: 0.0,
             status: None,
-            save_error: None,
+            save_error: unreadable,
             jobs_cap: workers * 3,
             info,
         }
@@ -422,7 +427,10 @@ impl Game {
         for cz in pcz - r..=pcz + r {
             for cx in pcx - r..=pcx + r {
                 all += 1;
-                if self.built.contains_key(&(cx, cz)) {
+                // Next to a column that cannot be read, a column cannot be
+                // meshed; it does not hold up loading unless the player is in it.
+                let blocked = (cx, cz) != (pcx, pcz) && (-1..=1).any(|dz| (-1..=1).any(|dx| self.unreadable.contains_key(&(cx + dx, cz + dz))));
+                if self.built.contains_key(&(cx, cz)) || blocked {
                     done += 1;
                 }
             }
@@ -792,7 +800,8 @@ impl Game {
     pub fn break_block(&mut self, x: i32, y: i32, z: i32, drops: bool) {
         let id = self.world.get(x, y, z);
         let st = self.world.state(x, y, z);
-        if id == b::AIR {
+        // An unloaded place only reads as stone; there is nothing to break.
+        if id == b::AIR || !self.world.loaded(x, z) {
             return;
         }
         let at = v3(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);

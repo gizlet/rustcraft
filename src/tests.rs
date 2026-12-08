@@ -500,11 +500,16 @@ fn open_until(dir: PathBuf, done: impl Fn(&Game) -> bool) -> Game {
 
 /// A world with an edit saved in the column east of the player's; that column's file.
 fn saved_edit(name: &str) -> (PathBuf, (i32, i32, i32), PathBuf) {
+    saved_edit_at(name, 1)
+}
+
+/// The same, `east` columns east of the player's.
+fn saved_edit_at(name: &str, east: i32) -> (PathBuf, (i32, i32, i32), PathBuf) {
     let mut g = world(name, Mode::Creative);
     let mut pad = Pad::new();
     settle(&mut g, &mut pad);
     let (x, y, z) = g.player.body.pos.floor_i();
-    let spot = ((x.div_euclid(16) + 1) * 16 + 4, y + 3, z);
+    let spot = ((x.div_euclid(16) + east) * 16 + 4, y + 3, z);
     g.set_block(spot.0, spot.1, spot.2, b::GOLD_BLOCK, 0);
     g.save(true).unwrap();
     let file = save::column_path(&g.info.dir, spot.0.div_euclid(16), spot.2.div_euclid(16));
@@ -558,4 +563,46 @@ fn a_save_that_fails_in_the_background_shows_at_once() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let _ = std::fs::remove_dir_all(&g.info.dir);
+}
+
+#[test]
+fn loading_finishes_beside_a_column_that_cannot_be_read() {
+    let (dir, spot, file) = saved_edit_at("beside", 2);
+    std::fs::write(&file, b"GZC1\x02from a later version").unwrap();
+    let g = open_until(dir.clone(), |g| {
+        let (d, a) = g.progress(2);
+        d >= a
+    });
+    assert!(g.read_error.is_some());
+    assert!(!g.world.loaded(spot.0, spot.2));
+    // It cannot be mined or built against: it is only a placeholder.
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_unreadable_player_file_is_never_saved_over() {
+    let (dir, _, _) = saved_edit("player");
+    let bad = b"pos 1 2 3\n\xff\xfe not text".to_vec();
+    std::fs::write(dir.join("player.txt"), &bad).unwrap();
+    assert!(save::read_player(&dir).is_err());
+    let text = std::fs::read_to_string(dir.join("world.txt")).unwrap();
+    let mut g = Game::new(WorldInfo::parse(dir.clone(), &text).unwrap(), false, 2, 2, false);
+    assert!(g.save_error.is_some(), "no error shown");
+    g.mark_all_things();
+    g.save(true).unwrap();
+    assert_eq!(std::fs::read(dir.join("player.txt")).unwrap(), bad, "the player's file was written over");
+    drop(g);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unloaded_places_cannot_be_mined() {
+    let mut g = world("placeholder", Mode::Survival);
+    let mut pad = Pad::new();
+    settle(&mut g, &mut pad);
+    let far = (g.player.body.pos.x as i32 + 16 * 40, 40, g.player.body.pos.z as i32);
+    assert!(!g.world.loaded(far.0, far.2));
+    let before = g.ents.items.len();
+    g.break_block(far.0, far.1, far.2, true);
+    assert_eq!(g.ents.items.len(), before, "breaking an unloaded place dropped something");
 }

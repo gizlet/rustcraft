@@ -57,7 +57,8 @@ impl Game {
         }
         let eye = p.eye();
         let dir = p.forward();
-        let block = ray(&self.world, eye, dir, self.reach(), false);
+        // Unloaded places read as solid stone, but cannot be aimed at.
+        let block = ray(&self.world, eye, dir, self.reach(), false).filter(|h| self.world.loaded(h.pos.0, h.pos.2));
         let mut best: Option<(usize, f32)> = None;
         for (i, m) in self.ents.mobs.iter().enumerate() {
             let (lo, hi) = m.aabb();

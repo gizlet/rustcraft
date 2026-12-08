@@ -92,6 +92,7 @@ pub const SAVE_QUIT: Text = t("存档并退出", "Save and quit");
 pub const SAVED: Text = t("已存档", "Saved");
 pub const SAVE_FAILED: Text = t("存档失败：{}", "Saving failed: {}");
 pub const READ_FAILED: Text = t("有一块世界读不出来（{}），先不载入，过会儿再试", "Part of the world could not be read ({}); it stays out and is tried again");
+pub const PLAYER_UNREADABLE: Text = t("读不出玩家存档（{}），这个世界先不打开", "The player's save could not be read ({}); the world stays closed");
 pub const RECOVER_FAILED: Text = t("上次存档没写完，现在也补不上：{}", "The last save could not be finished: {}");
 pub const YOU_DIED: Text = t("你倒下了", "You died");
 pub const RESPAWN: Text = t("重生", "Respawn");
