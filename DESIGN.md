@@ -50,7 +50,7 @@ A vertex is 12 bytes: three `i16` positions, then six bytes for the corner's tex
 - Only 2 to 4 clusters are uploaded per frame, nearest first, so walking never hitches.
 - Sections are culled by the frustum and by the visibility flood fill.
 - Tiles repeat across a greedy quad with `fract()` in the fragment shader.
-- Creatures, dropped items, the held item and the block outline are boxes, drawn instanced 24 to a call.
+- Creatures, dropped items, the held item and the block outline are boxes, drawn instanced 24 to a call. Their matrices go up through `rlSetUniformMatrices`, which has desktop GL transpose the array but cannot on GLES. So the order is picked from raylib's backend at run time (`is_gles`): the handheld is GLES like the browser.
 - On the handheld the 3D scene is rendered at 0.4375 of the screen size (448×336 on a 1024×768 screen) and scaled up; the interface is drawn at full resolution on top.
 
 The handheld's budget is about 22,000 triangles and 35 draw calls in a frame. The default view distance (3 columns on the handheld, 8 on a desktop) is set to stay inside it. `./scripts/dev.sh bench` checks this on a fixed route.
