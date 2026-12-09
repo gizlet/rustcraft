@@ -45,7 +45,7 @@ For a web build, activate Emscripten 7.0.1, install the `wasm32-unknown-emscript
 
 For the playtests, first run `npm ci --prefix web` and `web/node_modules/.bin/playwright install chromium`, then `./scripts/dev.sh test-web`. For manual standalone play, serve `dist/web/` over HTTP(S) with the Gizlet input SDK at `/sdk/input/1.js`. The standalone handheld case and the gizlet.io player both accept keyboard and controller input.
 
-Choose **Pause → Save and quit** before closing the page. The player keeps browser saves in the current browser profile, separately from native worlds. All browser worlds share the player's save quota. If a save fills it, the game shows an error and keeps the pending batch. Clearing the site's storage removes its worlds.
+Choose **Pause → Save and quit** before closing the page. The player keeps browser saves in the current browser profile, separately from native worlds. Different worlds can be open in different player tabs. Use one tab at a time for each world, since the last save wins if two tabs edit it. All browser worlds share the player's save quota. If a save fills it, the game shows an error and keeps the pending batch. Clearing the site's storage removes its worlds.
 
 ### Environment
 

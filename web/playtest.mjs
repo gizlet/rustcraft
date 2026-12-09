@@ -107,7 +107,7 @@ async function play(browser, hosted) {
       };
     });
     await servePlayer(context, hosted);
-    const page = await context.newPage();
+    let page = await context.newPage();
     const errors = [];
     const report = text => { errors.push(text); console.error(`[${mode}] ${text}`); };
     page.on("pageerror", e => report(e.message));
@@ -144,20 +144,41 @@ async function play(browser, hosted) {
       return game;
     }
     let game = await open();
+    const firstPage = page;
+    const firstGame = game;
+    // A second player receives its initial saves before either player creates a
+    // world. Both host pages use the same persistent store, just like real tabs.
+    let secondPage, secondGame;
+    if (hosted) {
+      page = secondPage = await context.newPage();
+      await page.bringToFront();
+      secondGame = await open();
+      page = firstPage;
+      await page.bringToFront();
+    }
     async function tap(key) {
       await page.keyboard.press(key);
       await frames(game);
+    }
+
+    async function createWorld(seed) {
+      await tap("KeyK");
+      await waitScreen(game, "NewWorld");
+      await tap("ArrowDown"); // Seed
+      await tap("KeyK");
+      await page.keyboard.type(seed);
+      await tap("Enter");
+      await tap("ArrowUp");
+      await tap("ArrowUp"); // wrap from Name to Create
+      await tap("KeyK");
+      await waitScreen(game, "Playing");
     }
 
     await checkResize(page, game, hosted);
     if (hosted) await tap("KeyK");
     else await game.locator('[data-button="a"]').click();
     await waitScreen(game, "Worlds");
-    await tap("KeyK");
-    await waitScreen(game, "NewWorld");
-    await tap("ArrowUp"); // wrap from Name to Create
-    await tap("KeyK");
-    await waitScreen(game, "Playing");
+    await createWorld("42");
     console.log(`[${mode}] Created and entered a world`);
 
     const initial = await game.evaluate(() => Module._rustcraft_yaw());
@@ -170,6 +191,23 @@ async function play(browser, hosted) {
     await frames(game);
     await checkRenderedWorld(page, game, mode);
     await checkInactive(page, game, hosted);
+    if (hosted) {
+      page = secondPage;
+      game = secondGame;
+      await page.bringToFront();
+      await tap("KeyK");
+      await waitScreen(game, "Worlds");
+      await createWorld("9");
+      await tap("KeyP");
+      await tap("ArrowUp");
+      await tap("KeyK");
+      await waitScreen(game, "Worlds");
+      await secondPage.close();
+      page = firstPage;
+      game = firstGame;
+      await page.bringToFront();
+      await frames(game);
+    }
     await tap("KeyP"); // Pause
     const saved = await game.evaluate(() => Module._rustcraft_yaw());
     await tap("ArrowUp"); // wrap from Resume to Save and quit
@@ -187,9 +225,23 @@ async function play(browser, hosted) {
     await waitScreen(game, "Playing");
     const resumed = await game.evaluate(() => Module._rustcraft_yaw());
     // Rustcraft saves facing to four decimal places.
-    assert.ok(Math.abs(resumed - saved) < 0.0001, `Expected saved facing ${saved}, resumed with ${resumed}`);
-    assert.deepEqual(errors, []);
+    if (!hosted) assert.ok(Math.abs(resumed - saved) < 0.0001, `Expected saved facing ${saved}, resumed with ${resumed}`);
     console.log(`[${mode}] Saved, reloaded and resumed with facing ${resumed.toFixed(4)}`);
+    if (hosted) {
+      await tap("KeyP");
+      await tap("ArrowUp");
+      await tap("KeyK");
+      await waitScreen(game, "Worlds");
+      await tap("ArrowDown"); // second world (wraps to New world if it was lost)
+      await tap("KeyK");
+      await tap("KeyK");
+      await waitScreen(game, "Playing");
+      const both = [resumed, await game.evaluate(() => Module._rustcraft_yaw())].sort((a, b) => a - b);
+      assert.equal(both[0], 0);
+      assert.ok(Math.abs(both[1] - saved) < 0.0001, `Expected both saved facings, got ${both}`);
+      console.log("[hosted] Reopened the world created by the other tab");
+    }
+    assert.deepEqual(errors, []);
   } finally {
     await context.close();
   }

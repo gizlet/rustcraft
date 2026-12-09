@@ -48,8 +48,9 @@ pub fn worlds_dir() -> PathBuf {
 #[cfg(target_os = "emscripten")]
 extern "C" {
     fn rc_restore_save() -> i32;
-    fn rc_submit_save() -> i32;
-    fn rc_roll_back_save() -> i32;
+    fn rc_submit_save(scope: *const u8, len: usize) -> i32;
+    fn rc_roll_back_save(scope: *const u8, len: usize) -> i32;
+    fn rc_random_id(out: *mut u8);
 }
 
 #[cfg(target_os = "emscripten")]
@@ -76,13 +77,14 @@ pub fn restore_browser() -> io::Result<()> {
 /// restore the previous snapshot before another operation can publish this tree.
 /// In the hosted player submission hands the snapshot to the parent frame. The
 /// SDK has no acknowledgement of the parent's write to browser storage.
-fn transaction<T>(change: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+fn transaction<T>(_scope: &Path, change: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
     let result = change();
     #[cfg(target_os = "emscripten")]
     let result = {
-        let result = result.and_then(|value| browser_result(unsafe { rc_submit_save() }).map(|()| value));
+        let scope = _scope.as_os_str().as_encoded_bytes();
+        let result = result.and_then(|value| browser_result(unsafe { rc_submit_save(scope.as_ptr(), scope.len()) }).map(|()| value));
         if result.is_err() {
-            browser_result(unsafe { rc_roll_back_save() })?;
+            browser_result(unsafe { rc_roll_back_save(scope.as_ptr(), scope.len()) })?;
         }
         result
     };
@@ -90,7 +92,8 @@ fn transaction<T>(change: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
 }
 
 pub fn write_settings(bytes: &[u8]) -> io::Result<()> {
-    transaction(|| write_atomic(&root().join("settings.txt"), bytes))
+    let path = root().join("settings.txt");
+    transaction(&path, || write_atomic(&path, bytes))
 }
 
 /// Writes `bytes` to `path` through a temporary file and a rename.
@@ -198,7 +201,7 @@ impl WorldInfo {
     }
 
     pub fn write(&self) -> io::Result<()> {
-        transaction(|| write_atomic(&self.dir.join("world.txt"), self.text().as_bytes()))
+        transaction(&self.dir, || write_atomic(&self.dir.join("world.txt"), self.text().as_bytes()))
     }
 }
 
@@ -226,7 +229,17 @@ pub fn list_worlds() -> Vec<WorldInfo> {
     out
 }
 
+/// A browser session cannot see worlds created by other open sessions. Give
+/// each new world a random 128-bit ID so concurrent creations have separate keys.
+#[cfg(target_os = "emscripten")]
+pub fn new_world_dir() -> PathBuf {
+    let mut bytes = [0u8; 16];
+    unsafe { rc_random_id(bytes.as_mut_ptr()) };
+    worlds_dir().join(u128::from_le_bytes(bytes).to_string())
+}
+
 /// A new world folder named by its creation time.
+#[cfg(not(target_os = "emscripten"))]
 pub fn new_world_dir() -> PathBuf {
     let base = worlds_dir();
     let stamp = now_secs();
@@ -241,14 +254,14 @@ pub fn new_world_dir() -> PathBuf {
 }
 
 pub fn delete_world(dir: &Path) -> io::Result<()> {
-    transaction(|| std::fs::remove_dir_all(dir))
+    transaction(dir, || std::fs::remove_dir_all(dir))
 }
 
 /// Publishes the copy and its new name together. On failure the original stays
 /// in place and no partial copy appears in the world list.
 pub fn copy_named_world(src: &WorldInfo, to: &Path, name: String) -> io::Result<()> {
     recover(&src.dir)?;
-    transaction(|| {
+    transaction(to, || {
         std::fs::create_dir(to)?;
         let mut info = src.clone();
         info.dir = to.to_path_buf();
@@ -566,7 +579,7 @@ pub fn read_player(dir: &Path) -> io::Result<Option<String>> {
 pub fn set_aside(dir: &Path, cx: i32, cz: i32) -> io::Result<PathBuf> {
     let path = column_path(dir, cx, cz);
     let aside = path.with_extension(format!("col.damaged-{}", now_secs()));
-    transaction(|| {
+    transaction(dir, || {
         std::fs::rename(&path, &aside)?;
         if let Some(d) = path.parent() {
             sync_dir(d)?;
@@ -699,9 +712,9 @@ fn drop_journal(dir: &Path) -> io::Result<()> {
 /// synced), then the journal goes. `recover` finishes a save the journal
 /// outlived.
 pub fn commit(dir: &Path, files: &[(PathBuf, Vec<u8>)]) -> io::Result<()> {
-    transaction(|| {
+    transaction(dir, || {
         std::fs::create_dir_all(dir)?;
-        // The browser publishes the whole tree atomically after this closure. A
+        // The browser publishes the world atomically after this closure. A
         // journal in MEMFS would only duplicate the batch until this call returns.
         #[cfg(not(target_os = "emscripten"))]
         {
