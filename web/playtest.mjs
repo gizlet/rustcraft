@@ -57,17 +57,35 @@ async function checkRenderedWorld(page, game, mode) {
   assert.ok(colors > 4, `Playing canvas shows only ${colors} sampled colors`);
 }
 
-async function checkInactive(page, game) {
-  // Keep rAF running in headless Chromium while changing only the host visibility
-  // signal. connectFrame, guest().active() and the Rust main loop run unmodified.
-  await page.evaluate(() => { Object.defineProperty(document, "hidden", { value: true, configurable: true }); });
-  await game.waitForFunction(() => !gizletInput.active());
-  await frames(game);
-  const stopped = await game.evaluate(() => Module._rustcraft_time());
-  await frames(game, 12);
-  assert.equal(await game.evaluate(() => Module._rustcraft_time()), stopped, "game clock advanced in the background");
-  await page.evaluate(() => { delete document.hidden; });
-  await game.waitForFunction(t => gizletInput.active() && Module._rustcraft_time() > t, stopped);
+async function checkInactive(page, game, hosted) {
+  const key = hosted ? "gizlet.saves.v1.github.com/gizlet/rustcraft" : "io.gizlet.rustcraft.saves.v1";
+  const before = await page.evaluate(k => localStorage.getItem(k), key);
+  // Freeze the child's animation callbacks before visibility changes. A real
+  // hidden tab can be discarded without the browser ever running another one.
+  const stopped = await game.evaluate(() => {
+    window.freezeTestFrames(true);
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    return Module._rustcraft_time();
+  });
+  await page.waitForFunction(([k, old]) => localStorage.getItem(k) !== old, [key, before], { polling: 25 });
+  assert.equal(await game.evaluate(() => Module._rustcraft_time()), stopped);
+  await game.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.freezeTestFrames(false);
+  });
+  await game.waitForFunction(t => Module._rustcraft_time() > t, stopped);
+  if (hosted) {
+    // A visible frame must also obey the host's independent active flag.
+    await page.evaluate(() => { Object.defineProperty(document, "hidden", { value: true, configurable: true }); });
+    await game.waitForFunction(() => !gizletInput.active());
+    const paused = await game.evaluate(() => Module._rustcraft_time());
+    await frames(game, 12);
+    assert.equal(await game.evaluate(() => Module._rustcraft_time()), paused);
+    await page.evaluate(() => { delete document.hidden; });
+    await game.waitForFunction(t => gizletInput.active() && Module._rustcraft_time() > t, paused);
+  }
 }
 
 async function play(browser, hosted) {
@@ -78,6 +96,16 @@ async function play(browser, hosted) {
   });
   context.setDefaultTimeout(30_000);
   try {
+    await context.addInitScript(() => {
+      const raf = window.requestAnimationFrame.bind(window);
+      const held = [];
+      let frozen = false;
+      window.requestAnimationFrame = callback => raf(t => frozen ? held.push(callback) : callback(t));
+      window.freezeTestFrames = on => {
+        frozen = on;
+        if (!on) for (const callback of held.splice(0)) raf(callback);
+      };
+    });
     await servePlayer(context, hosted);
     const page = await context.newPage();
     const errors = [];
@@ -141,7 +169,7 @@ async function play(browser, hosted) {
     }
     await frames(game);
     await checkRenderedWorld(page, game, mode);
-    if (hosted) await checkInactive(page, game);
+    await checkInactive(page, game, hosted);
     await tap("KeyP"); // Pause
     const saved = await game.evaluate(() => Module._rustcraft_yaw());
     await tap("ArrowUp"); // wrap from Resume to Save and quit

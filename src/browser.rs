@@ -12,6 +12,7 @@ use std::{
 };
 
 unsafe extern "C" {
+    fn rustcraft_watch_activity(suspend: extern "C" fn(*mut c_void), state: *mut c_void);
     fn rustcraft_guest_active() -> i32;
     fn rustcraft_screen_pixels(axis: i32) -> i32;
     fn rustcraft_status_error(message: *const c_char);
@@ -43,27 +44,34 @@ struct Browser {
 
 pub fn run(app: App, scale: f32) {
     let state = Box::new(Browser { app, target: None, scale, last: Instant::now(), active: false });
-    // The callback and its state live for the lifetime of this page.
-    unsafe { emscripten_set_main_loop_arg(frame, Box::into_raw(state).cast(), 0, 0) };
+    // Both callbacks and their state live for the lifetime of this page.
+    let ptr = Box::into_raw(state).cast();
+    unsafe {
+        rustcraft_watch_activity(suspend, ptr);
+        emscripten_set_main_loop_arg(frame, ptr, 0, 0);
+    }
+}
+
+extern "C" fn suspend(ptr: *mut c_void) {
+    let state = unsafe { &mut *ptr.cast::<Browser>() };
+    if std::mem::take(&mut state.active) {
+        state.app.audio.foreground(false);
+        if state.app.screen == Screen::Playing {
+            state.app.save_now();
+        }
+    }
 }
 
 extern "C" fn frame(ptr: *mut c_void) {
+    if unsafe { rustcraft_guest_active() == 0 } {
+        suspend(ptr);
+        return;
+    }
     let state = unsafe { &mut *ptr.cast::<Browser>() };
     let app = &mut state.app;
     let now = Instant::now();
     let dt = now.duration_since(state.last).as_secs_f32().min(0.1);
     state.last = now;
-    let active = unsafe { rustcraft_guest_active() != 0 };
-    if !active {
-        if state.active {
-            app.audio.foreground(false);
-            if app.screen == Screen::Playing {
-                app.save_now();
-            }
-        }
-        state.active = false;
-        return;
-    }
     let dt = if state.active {
         dt
     } else {

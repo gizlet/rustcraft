@@ -24,7 +24,7 @@ Rustcraft is an original block survival sandbox. It has to run smoothly on an RK
 
 Columns are 16×16×128 blocks split into eight sections of 16 high, and each section sits behind an `Arc`. A meshing job takes a snapshot of the 3×3 columns around its own, which costs eight pointer copies per column. An edit on the main thread copies just the section it changes (`Arc::make_mut`). Nothing is locked.
 
-In the `wasm32-unknown-emscripten` build the browser calls Rust once per animation frame. Each streaming pass executes at most two queued jobs, using the same priority, generator, lighting and mesher as native. The web view distance starts at three columns. Music composition advances one beat per frame. When `guest().active()` becomes false, the loop pauses the game clock and the current music, and attempts a save if a world is in play. It resets the frame delta when play resumes.
+In the `wasm32-unknown-emscripten` build the browser calls Rust once per animation frame. Each streaming pass executes at most two queued jobs, using the same priority, generator, lighting and mesher as native. The web view distance starts at three columns. Music composition advances one beat per frame. When the page is hidden or `guest().active()` becomes false, the game clock and music pause. Page lifecycle and host activity events also save a world in play, even after animation frames have stopped. It resets the frame delta when play resumes.
 
 ## World generation
 
