@@ -39,6 +39,11 @@ target = "x86_64-pc-windows-msvc"
 tier = "full"
 entry = "bin/rustcraft.exe"
 
+[[packages]]
+target = "wasm32-unknown-emscripten"
+tier = "full"
+entry = "index.html"
+
 [[controls]]
 button = "dpad"
 action = "Walk and turn; tap up twice to sprint"

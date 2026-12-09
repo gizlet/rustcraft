@@ -7,6 +7,7 @@ use crate::mobs::Kind;
 use raylib_sys as ffi;
 use std::collections::HashMap;
 use std::f32::consts::TAU;
+#[cfg(not(target_os = "emscripten"))]
 use std::sync::mpsc::{channel, Receiver};
 
 const RATE: u32 = 22050;
@@ -221,55 +222,79 @@ fn synth(s: S, rng: &mut Rng) -> Vec<f32> {
 }
 
 /// A slow piece of generated music: a pentatonic melody over soft chords.
-pub fn compose(seed: u64, secs: f32) -> Vec<f32> {
-    let mut rng = Rng::new(seed);
-    let len = (secs * RATE as f32) as usize;
-    let mut out = vec![0f32; len];
-    let scales: [&[f32]; 3] = [&[0.0, 2.0, 4.0, 7.0, 9.0], &[0.0, 3.0, 5.0, 7.0, 10.0], &[0.0, 2.0, 5.0, 7.0, 9.0]];
-    let scale = scales[(seed % 3) as usize];
-    let root = [220.0, 196.0, 174.6][(seed % 3) as usize];
-    let freq = |deg: i32| {
-        let o = deg.div_euclid(5);
-        let s = scale[deg.rem_euclid(5) as usize];
-        root * 2f32.powf(o as f32 + s / 12.0)
-    };
-    let beat = 0.62;
-    let mut t = 1.0;
-    let mut deg = 5;
-    let progression = [0, 3, 4, 2];
-    let mut bar = 0;
-    while t < secs - 4.0 {
+struct Composition {
+    rng: Rng,
+    seed: u64,
+    secs: f32,
+    out: Vec<f32>,
+    t: f32,
+    deg: i32,
+    bar: usize,
+}
+
+impl Composition {
+    fn new(seed: u64, secs: f32) -> Self {
+        Self { rng: Rng::new(seed), seed, secs, out: vec![0.0; (secs * RATE as f32) as usize], t: 1.0, deg: 5, bar: 0 }
+    }
+
+    /// Compose one beat so a browser can share the work across animation frames.
+    fn beat(&mut self) -> bool {
+        if self.t >= self.secs - 4.0 {
+            return false;
+        }
+        let scales: [&[f32]; 3] = [&[0.0, 2.0, 4.0, 7.0, 9.0], &[0.0, 3.0, 5.0, 7.0, 10.0], &[0.0, 2.0, 5.0, 7.0, 9.0]];
+        let scale = scales[(self.seed % 3) as usize];
+        let root = [220.0, 196.0, 174.6][(self.seed % 3) as usize];
+        let freq = |deg: i32| {
+            let o = deg.div_euclid(5);
+            let s = scale[deg.rem_euclid(5) as usize];
+            root * 2f32.powf(o as f32 + s / 12.0)
+        };
+        let beat = 0.62;
+        let progression = [0, 3, 4, 2];
         // A chord every four beats.
-        if ((t / beat) as usize) % 4 == 0 {
-            let c = progression[bar % 4];
-            bar += 1;
+        if ((self.t / beat) as usize) % 4 == 0 {
+            let c = progression[self.bar % 4];
+            self.bar += 1;
             for k in [0, 2, 4] {
-                note(&mut out, t, beat * 4.2, freq(c + k - 5) * 0.5, 0.05, 0.4);
+                note(&mut self.out, self.t, beat * 4.2, freq(c + k - 5) * 0.5, 0.05, 0.4);
             }
         }
-        if rng.chance(0.72) {
-            deg = (deg + rng.below(5) as i32 - 2).clamp(2, 11);
-            let len = beat * if rng.chance(0.25) { 2.0 } else { 1.0 };
-            note(&mut out, t, len * 1.6, freq(deg), 0.11, 2.2);
+        if self.rng.chance(0.72) {
+            self.deg = (self.deg + self.rng.below(5) as i32 - 2).clamp(2, 11);
+            let len = beat * if self.rng.chance(0.25) { 2.0 } else { 1.0 };
+            note(&mut self.out, self.t, len * 1.6, freq(self.deg), 0.11, 2.2);
         }
-        t += beat * if rng.chance(0.2) { 2.0 } else { 1.0 };
+        self.t += beat * if self.rng.chance(0.2) { 2.0 } else { 1.0 };
+        true
     }
-    // A soft echo.
-    let d = (0.37 * RATE as f32) as usize;
-    for i in d..len {
-        out[i] += out[i - d] * 0.32;
+    fn finish(self) -> Vec<f32> {
+        let mut out = self.out;
+        let len = out.len();
+        // A soft echo.
+        let d = (0.37 * RATE as f32) as usize;
+        for i in d..len {
+            out[i] += out[i - d] * 0.32;
+        }
+        let peak = out.iter().fold(0f32, |m, v| m.max(v.abs())).max(0.01);
+        for v in out.iter_mut() {
+            *v *= 0.5 / peak;
+        }
+        let fade = (3.0 * RATE as f32) as usize;
+        for i in 0..fade.min(len) {
+            let k = i as f32 / fade as f32;
+            out[i] *= k;
+            out[len - 1 - i] *= k;
+        }
+        out
     }
-    let peak = out.iter().fold(0f32, |m, v| m.max(v.abs())).max(0.01);
-    for v in out.iter_mut() {
-        *v *= 0.5 / peak;
-    }
-    let fade = (3.0 * RATE as f32) as usize;
-    for i in 0..fade.min(len) {
-        let k = i as f32 / fade as f32;
-        out[i] *= k;
-        out[len - 1 - i] *= k;
-    }
-    out
+}
+
+#[cfg(not(target_os = "emscripten"))]
+fn compose(seed: u64, secs: f32) -> Vec<f32> {
+    let mut piece = Composition::new(seed, secs);
+    while piece.beat() {}
+    piece.finish()
 }
 
 fn note(out: &mut [f32], start: f32, len: f32, f: f32, amp: f32, bright: f32) {
@@ -296,7 +321,10 @@ pub struct Audio {
     on: bool,
     sounds: HashMap<S, Vec<ffi::Sound>>,
     music: Vec<ffi::Sound>,
+    #[cfg(not(target_os = "emscripten"))]
     music_rx: Option<Receiver<Vec<f32>>>,
+    #[cfg(target_os = "emscripten")]
+    composing: Option<Composition>,
     playing: Option<usize>,
     pub music_volume: f32,
     pub sound_volume: f32,
@@ -316,7 +344,10 @@ impl Audio {
             on,
             sounds: HashMap::new(),
             music: Vec::new(),
+            #[cfg(not(target_os = "emscripten"))]
             music_rx: None,
+            #[cfg(target_os = "emscripten")]
+            composing: None,
             playing: None,
             music_volume: 0.6,
             sound_volume: 0.8,
@@ -339,18 +370,21 @@ impl Audio {
             let list = (0..variants).map(|_| load(&synth(s, &mut rng))).collect();
             a.sounds.insert(s, list);
         }
-        let (tx, rx) = channel();
-        std::thread::Builder::new()
-            .name("rustcraft-music".into())
-            .spawn(move || {
-                for seed in 0..3u64 {
-                    if tx.send(compose(seed + 11, 75.0)).is_err() {
-                        return;
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            let (tx, rx) = channel();
+            std::thread::Builder::new()
+                .name("rustcraft-music".into())
+                .spawn(move || {
+                    for seed in 0..3u64 {
+                        if tx.send(compose(seed + 11, 75.0)).is_err() {
+                            return;
+                        }
                     }
-                }
-            })
-            .ok();
-        a.music_rx = Some(rx);
+                })
+                .ok();
+            a.music_rx = Some(rx);
+        }
         a
     }
 
@@ -379,11 +413,32 @@ impl Audio {
         self.play(S::Mob(k as u8), Some((at, ear)));
     }
 
+    #[cfg(target_os = "emscripten")]
+    pub fn foreground(&self, active: bool) {
+        if let Some(i) = self.playing {
+            unsafe {
+                if active {
+                    ffi::ResumeSound(self.music[i])
+                } else {
+                    ffi::PauseSound(self.music[i])
+                }
+            }
+        }
+    }
+
     /// Picks up finished music and starts a piece after a quiet spell.
     pub fn update(&mut self, dt: f32, want_music: bool) {
         if !self.on {
             return;
         }
+        #[cfg(target_os = "emscripten")]
+        if self.music.len() < 3 && self.music_volume > 0.0 {
+            let piece = self.composing.get_or_insert_with(|| Composition::new(11 + self.music.len() as u64, 75.0));
+            if !piece.beat() {
+                self.music.push(load(&self.composing.take().unwrap().finish()));
+            }
+        }
+        #[cfg(not(target_os = "emscripten"))]
         if let Some(rx) = &self.music_rx {
             while let Ok(samples) = rx.try_recv() {
                 self.music.push(load(&samples));

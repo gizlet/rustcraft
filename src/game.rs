@@ -441,7 +441,9 @@ impl Game {
     /// Takes finished jobs and hands out new ones, nearest first.
     pub fn stream(&mut self) {
         let mut results = 0;
-        while let Some(done) = self.pool.try_recv() {
+        // A web result executes one job here. Yield to the browser between pairs.
+        while !cfg!(target_os = "emscripten") || results < 2 {
+            let Some(done) = self.pool.try_recv() else { break };
             results += 1;
             match done {
                 Done::Loaded { cx, cz, col, extra, from_disk } => {

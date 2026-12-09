@@ -9,6 +9,7 @@
 #   `bazel build --config=r36s //runtime:raylib`.
 # - x86_64-pc-windows-msvc: Windows with Visual Studio's C++ tools, CMake and LLVM (libclang).
 # - aarch64-apple-darwin, x86_64-apple-darwin: macOS, CMake and the Rust targets.
+# - wasm32-unknown-emscripten: Emscripten 7.0.1, CMake, libclang and the Rust target.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -36,18 +37,21 @@ for target in "$@"; do
             ;;
         aarch64-apple-darwin | x86_64-apple-darwin)
             [ "$host" = Darwin ] || fail "$target packages build only on macOS; CI builds them on macos-15" ;;
+        wasm32-unknown-emscripten) : ;;
         *) fail "gizlet.toml declares no package for $target" ;;
     esac
 done
 
 version=$("$python" -c 'import tomllib; print(tomllib.load(open("gizlet.toml", "rb"))["version"], end="")')
 
-crate_dir() {
-    cargo metadata --locked --format-version 1 --filter-platform "$1" |
-        "$python" -c 'import json, pathlib, sys; print(next(pathlib.Path(p["manifest_path"]).parent.as_posix() for p in json.load(sys.stdin)["packages"] if p["name"] == sys.argv[1]))' "$2"
-}
+. scripts/package-files.sh
 
 for target in "$@"; do
+    if [ "$target" = wasm32-unknown-emscripten ]; then
+        bash scripts/web.sh
+        "$python" scripts/pack.py dist/web "$target"
+        continue
+    fi
     exe=rustcraft
     if [ "$target" = aarch64-unknown-linux-gnu ]; then
         # bindgen reads raylib.h for the device: give it zig's glibc headers.
@@ -72,21 +76,11 @@ for target in "$@"; do
     if [ "$target" != aarch64-unknown-linux-gnu ]; then
         mkdir -p "$out/fonts"
         cp assets/fonts/GizletSans-Regular.ttf assets/fonts/GizletSans-Bold.ttf assets/fonts/phosphor-icons.json "$out/fonts/"
-        cp assets/fonts/NOTICE.txt "$out/licenses/GizletSans-NOTICE.txt"
-        cp assets/fonts/Atkinson-OFL.txt assets/fonts/Noto-OFL.txt assets/fonts/Phosphor-MIT.txt "$out/licenses/"
     fi
     if [ -d assets/audio ]; then
         mkdir -p "$out/assets"
         cp -R assets/audio "$out/assets/"
     fi
-    cp LICENSE "$out/licenses/rustcraft-MIT.txt"
-    cp assets/ASSETS.md "$out/licenses/assets.md"
-    rayui_dir=$(crate_dir "$target" rayui)
-    cp "$rayui_dir/LICENSE" "$out/licenses/rayui-MIT.txt"
-    cp "$rayui_dir"/fonts/*.txt "$out/licenses/"
-    input_dir=$(crate_dir "$target" gizlet-device-input)
-    cp "$input_dir/LICENSE" "$out/licenses/gizlet-device-input-MIT.txt"
-    lz4_dir=$(crate_dir "$target" lz4_flex)
-    cp "$lz4_dir/LICENSE" "$out/licenses/lz4_flex-MIT.txt"
+    copy_licenses "$out" "$target"
     "$python" scripts/pack.py "$out" "$target"
 done

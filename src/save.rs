@@ -19,6 +19,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+#[cfg(target_os = "emscripten")]
+pub fn root() -> PathBuf {
+    PathBuf::from("/save")
+}
+
+#[cfg(not(target_os = "emscripten"))]
 pub fn root() -> PathBuf {
     if let Some(d) = std::env::var_os("GIZLET_SAVE_DIR") {
         return PathBuf::from(d);
@@ -39,6 +45,57 @@ pub fn worlds_dir() -> PathBuf {
     root().join("worlds")
 }
 
+#[cfg(target_os = "emscripten")]
+extern "C" {
+    fn rc_restore_save() -> i32;
+    fn rc_submit_save(scope: *const u8, len: usize) -> i32;
+    fn rc_roll_back_save(scope: *const u8, len: usize) -> i32;
+    fn rc_random_id(out: *mut u8);
+}
+
+#[cfg(target_os = "emscripten")]
+fn browser_result(status: i32) -> io::Result<()> {
+    let message = match status {
+        0 => return Ok(()),
+        1 => "The browser save is damaged or from an unsupported version.",
+        2 => "Browser save storage is full.",
+        3 => "Browser save storage is unavailable.",
+        4 => "The save changed in another tab. Reload before saving.",
+        _ => "Could not restore the browser save folder. Reload before saving.",
+    };
+    Err(io::Error::other(message))
+}
+
+/// The shell waits for the input SDK's `ready` before Rust starts. On an error the
+/// caller stops startup, keeping a damaged or unavailable save untouched.
+#[cfg(target_os = "emscripten")]
+pub fn restore_browser() -> io::Result<()> {
+    browser_result(unsafe { rc_restore_save() })
+}
+
+/// In MEMFS each complete mutation submits one snapshot. On a known failure,
+/// restore the previous snapshot before another operation can publish this tree.
+/// In the hosted player submission hands the snapshot to the parent frame. The
+/// SDK has no acknowledgement of the parent's write to browser storage.
+fn transaction<T>(_scope: &Path, change: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    let result = change();
+    #[cfg(target_os = "emscripten")]
+    let result = {
+        let scope = _scope.as_os_str().as_encoded_bytes();
+        let result = result.and_then(|value| browser_result(unsafe { rc_submit_save(scope.as_ptr(), scope.len()) }).map(|()| value));
+        if result.is_err() {
+            browser_result(unsafe { rc_roll_back_save(scope.as_ptr(), scope.len()) })?;
+        }
+        result
+    };
+    result
+}
+
+pub fn write_settings(bytes: &[u8]) -> io::Result<()> {
+    let path = root().join("settings.txt");
+    transaction(&path, || write_atomic(&path, bytes))
+}
+
 /// Writes `bytes` to `path` through a temporary file and a rename.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
@@ -49,6 +106,8 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         use std::io::Write;
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(bytes)?;
+        // On the web the guest snapshot, not fsync of MEMFS, persists the tree.
+        #[cfg(not(target_os = "emscripten"))]
         f.sync_all()?;
     }
     std::fs::rename(&tmp, path)
@@ -142,7 +201,7 @@ impl WorldInfo {
     }
 
     pub fn write(&self) -> io::Result<()> {
-        write_atomic(&self.dir.join("world.txt"), self.text().as_bytes())
+        transaction(&self.dir, || write_atomic(&self.dir.join("world.txt"), self.text().as_bytes()))
     }
 }
 
@@ -170,7 +229,17 @@ pub fn list_worlds() -> Vec<WorldInfo> {
     out
 }
 
+/// A browser session cannot see worlds created by other open sessions. Give
+/// each new world a random 128-bit ID so concurrent creations have separate keys.
+#[cfg(target_os = "emscripten")]
+pub fn new_world_dir() -> PathBuf {
+    let mut bytes = [0u8; 16];
+    unsafe { rc_random_id(bytes.as_mut_ptr()) };
+    worlds_dir().join(u128::from_le_bytes(bytes).to_string())
+}
+
 /// A new world folder named by its creation time.
+#[cfg(not(target_os = "emscripten"))]
 pub fn new_world_dir() -> PathBuf {
     let base = worlds_dir();
     let stamp = now_secs();
@@ -185,10 +254,27 @@ pub fn new_world_dir() -> PathBuf {
 }
 
 pub fn delete_world(dir: &Path) -> io::Result<()> {
-    std::fs::remove_dir_all(dir)
+    transaction(dir, || std::fs::remove_dir_all(dir))
 }
 
-pub fn copy_world(from: &Path, to: &Path) -> io::Result<()> {
+/// Publishes the copy and its new name together. On failure the original stays
+/// in place and no partial copy appears in the world list.
+pub fn copy_named_world(src: &WorldInfo, to: &Path, name: String) -> io::Result<()> {
+    recover(&src.dir)?;
+    transaction(to, || {
+        std::fs::create_dir(to)?;
+        let mut info = src.clone();
+        info.dir = to.to_path_buf();
+        info.name = name;
+        let result = copy_world(&src.dir, to).and_then(|()| write_atomic(&to.join("world.txt"), info.text().as_bytes()));
+        if result.is_err() {
+            std::fs::remove_dir_all(to)?;
+        }
+        result
+    })
+}
+
+fn copy_world(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::create_dir_all(to)?;
     for e in std::fs::read_dir(from)? {
         let e = e?;
@@ -237,8 +323,9 @@ impl<'a> In<'a> {
         In { b, p: 0 }
     }
     fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        let s = self.b.get(self.p..self.p + n)?;
-        self.p += n;
+        let end = self.p.checked_add(n)?;
+        let s = self.b.get(self.p..end)?;
+        self.p = end;
         Some(s)
     }
     pub fn u8(&mut self) -> Option<u8> {
@@ -386,7 +473,13 @@ pub fn decode_column(bytes: &[u8]) -> Option<(Column, ColumnExtra)> {
     for si in 0..SECTIONS {
         if i.u8()? == 1 {
             let n = i.u32()? as usize;
-            let raw = lz4_flex::decompress_size_prepended(i.bytes(n)?).ok()?;
+            let packed = i.bytes(n)?;
+            // Check the uncompressed size before letting a corrupt file allocate
+            // arbitrary amounts of memory, especially on wasm32.
+            if packed.get(..4)? != 8192u32.to_le_bytes() {
+                return None;
+            }
+            let raw = lz4_flex::decompress_size_prepended(packed).ok()?;
             if raw.len() != 8192 {
                 return None;
             }
@@ -486,11 +579,13 @@ pub fn read_player(dir: &Path) -> io::Result<Option<String>> {
 pub fn set_aside(dir: &Path, cx: i32, cz: i32) -> io::Result<PathBuf> {
     let path = column_path(dir, cx, cz);
     let aside = path.with_extension(format!("col.damaged-{}", now_secs()));
-    std::fs::rename(&path, &aside)?;
-    if let Some(d) = path.parent() {
-        sync_dir(d)?;
-    }
-    Ok(aside)
+    transaction(dir, || {
+        std::fs::rename(&path, &aside)?;
+        if let Some(d) = path.parent() {
+            sync_dir(d)?;
+        }
+        Ok(aside)
+    })
 }
 
 // ---------------------------------------------------------------- the IO thread
@@ -510,6 +605,7 @@ impl Data {
     }
 }
 
+#[cfg(not(target_os = "emscripten"))]
 pub enum Write {
     /// Save number `id` of a world folder, written all or none: see `commit`.
     Batch(u64, PathBuf, Vec<(PathBuf, Data)>),
@@ -521,6 +617,7 @@ pub enum Write {
 pub const JOURNAL: &str = "journal.bin";
 const JOURNAL_MAGIC: &[u8; 4] = b"GZJ1";
 
+#[cfg(any(not(target_os = "emscripten"), test))]
 fn encode_journal(dir: &Path, files: &[(PathBuf, Vec<u8>)]) -> io::Result<Vec<u8>> {
     let mut out = JOURNAL_MAGIC.to_vec();
     out.extend((files.len() as u32).to_le_bytes());
@@ -546,8 +643,9 @@ fn inside_world(rel: &str) -> bool {
 
 fn decode_journal(b: &[u8]) -> Option<Vec<(String, &[u8])>> {
     let take = |at: &mut usize, n: usize| -> Option<&[u8]> {
-        let s = b.get(*at..*at + n)?;
-        *at += n;
+        let end = at.checked_add(n)?;
+        let s = b.get(*at..end)?;
+        *at = end;
         Some(s)
     };
     let mut at = 0;
@@ -571,9 +669,9 @@ fn decode_journal(b: &[u8]) -> Option<Vec<(String, &[u8])>> {
 /// Makes a folder's entries (renames, new files, removals) durable. Only
 /// Unix needs it; elsewhere the rename itself is.
 fn sync_dir(dir: &Path) -> io::Result<()> {
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "emscripten")))]
     std::fs::File::open(dir)?.sync_all()?;
-    #[cfg(not(unix))]
+    #[cfg(any(not(unix), target_os = "emscripten"))]
     let _ = dir;
     Ok(())
 }
@@ -614,11 +712,20 @@ fn drop_journal(dir: &Path) -> io::Result<()> {
 /// synced), then the journal goes. `recover` finishes a save the journal
 /// outlived.
 pub fn commit(dir: &Path, files: &[(PathBuf, Vec<u8>)]) -> io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    write_atomic(&dir.join(JOURNAL), &encode_journal(dir, files)?)?;
-    sync_dir(dir)?;
-    install(dir, files.iter().map(|(p, b)| (p.clone(), b.as_slice())))?;
-    drop_journal(dir)
+    transaction(dir, || {
+        std::fs::create_dir_all(dir)?;
+        // The browser publishes the world atomically after this closure. A
+        // journal in MEMFS would only duplicate the batch until this call returns.
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            write_atomic(&dir.join(JOURNAL), &encode_journal(dir, files)?)?;
+            sync_dir(dir)?;
+        }
+        install(dir, files.iter().map(|(p, b)| (p.clone(), b.as_slice())))?;
+        #[cfg(not(target_os = "emscripten"))]
+        drop_journal(dir)?;
+        Ok(())
+    })
 }
 
 /// Finishes the save a journal in `dir` holds, if any. A world must not be
@@ -650,6 +757,7 @@ type Pending = Vec<(PathBuf, Vec<(PathBuf, Vec<u8>)>)>;
 /// Writes saves on its own thread. A save that fails stays queued, joined by
 /// later saves of the same world, and is tried again with the next one and
 /// at each flush; `error` says why while one waits.
+#[cfg(not(target_os = "emscripten"))]
 pub struct Writer {
     tx: Option<std::sync::mpsc::Sender<Write>>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -669,6 +777,30 @@ fn try_commit(pending: &mut Pending, dir: PathBuf, files: Vec<(PathBuf, Vec<u8>)
     result
 }
 
+/// Newer bytes supersede older bytes at the same path. A column included only
+/// in a failed batch must still go out with the latest player and world state.
+fn save_batch(pending: &mut Pending, dir: PathBuf, files: Vec<(PathBuf, Data)>) -> io::Result<()> {
+    let mut files: Vec<_> = files.into_iter().map(|(p, d)| (p, d.bytes())).collect();
+    if let Some(i) = pending.iter().position(|(d, _)| *d == dir) {
+        let (_, old) = pending.remove(i);
+        let mut merged: Vec<_> = old.into_iter().filter(|(p, _)| !files.iter().any(|(q, _)| q == p)).collect();
+        merged.append(&mut files);
+        files = merged;
+    }
+    try_commit(pending, dir, files)
+}
+
+fn retry_pending(pending: &mut Pending) -> io::Result<()> {
+    let mut result = Ok(());
+    for (dir, files) in std::mem::take(pending) {
+        if let Err(e) = try_commit(pending, dir, files) {
+            result = Err(e);
+        }
+    }
+    result
+}
+
+#[cfg(not(target_os = "emscripten"))]
 impl Writer {
     pub fn new() -> Writer {
         let (tx, rx) = std::sync::mpsc::channel::<Write>();
@@ -695,24 +827,11 @@ impl Writer {
                     match w {
                         Write::Batch(id, dir, files) => {
                             last = id;
-                            let mut files: Vec<(PathBuf, Vec<u8>)> = files.into_iter().map(|(p, d)| (p, d.bytes())).collect();
-                            // A failed save of this world goes first; newer files replace its.
-                            if let Some(i) = pending.iter().position(|(d, _)| *d == dir) {
-                                let (_, old) = pending.remove(i);
-                                let mut merged: Vec<_> = old.into_iter().filter(|(p, _)| !files.iter().any(|(q, _)| q == p)).collect();
-                                merged.append(&mut files);
-                                files = merged;
-                            }
-                            let result = try_commit(&mut pending, dir, files);
+                            let result = save_batch(&mut pending, dir, files);
                             report(&pending, &result, last);
                         }
                         Write::Flush(reply) => {
-                            let mut result = Ok(());
-                            for (dir, files) in std::mem::take(&mut pending) {
-                                if let Err(e) = try_commit(&mut pending, dir, files) {
-                                    result = Err(e);
-                                }
-                            }
+                            let result = retry_pending(&mut pending);
                             report(&pending, &result, last);
                             let _ = reply.send(result);
                         }
@@ -753,6 +872,55 @@ impl Writer {
     }
 }
 
+#[cfg(target_os = "emscripten")]
+#[derive(Default)]
+pub struct Writer {
+    pending: std::cell::RefCell<Pending>,
+    error: std::cell::RefCell<Option<String>>,
+    next: std::cell::Cell<u64>,
+    done: std::cell::Cell<u64>,
+}
+
+#[cfg(target_os = "emscripten")]
+impl Writer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn report(&self, result: &io::Result<()>) {
+        if self.pending.borrow().is_empty() {
+            self.done.set(self.next.get());
+            *self.error.borrow_mut() = None;
+        } else if let Err(e) = result {
+            *self.error.borrow_mut() = Some(e.to_string());
+        }
+    }
+
+    pub fn save(&self, dir: PathBuf, files: Vec<(PathBuf, Data)>) -> u64 {
+        self.next.set(self.next.get() + 1);
+        let result = save_batch(&mut self.pending.borrow_mut(), dir, files);
+        self.report(&result);
+        self.next.get()
+    }
+
+    /// Latest complete batch submitted to guest storage. A hosted player does
+    /// not expose the outcome of its subsequent localStorage write.
+    pub fn done(&self) -> u64 {
+        self.done.get()
+    }
+
+    pub fn flush(&self) -> io::Result<()> {
+        let result = retry_pending(&mut self.pending.borrow_mut());
+        self.report(&result);
+        result
+    }
+
+    pub fn error(&self) -> Option<String> {
+        self.error.borrow().clone()
+    }
+}
+
+#[cfg(not(target_os = "emscripten"))]
 impl Drop for Writer {
     fn drop(&mut self) {
         self.tx = None;
@@ -805,6 +973,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn copying_preserves_the_player_and_columns_and_only_renames_the_copy() {
+        let d = scratch("copy");
+        let from = d.join("1");
+        let to = d.join("1-1");
+        let w = WorldInfo::parse(from.clone(), "name Original\nseed 42\n").unwrap();
+        w.write().unwrap();
+        write_atomic(&from.join("player.txt"), b"player").unwrap();
+        write_atomic(&column_path(&from, -2, 3), b"column").unwrap();
+        copy_named_world(&w, &to, "Copy".into()).unwrap();
+        assert!(std::fs::read_to_string(to.join("world.txt")).unwrap().contains("name Copy\n"));
+        assert_eq!(std::fs::read(to.join("player.txt")).unwrap(), b"player");
+        assert_eq!(std::fs::read(column_path(&to, -2, 3)).unwrap(), b"column");
+        assert!(copy_named_world(&w, &to, "Again".into()).is_err());
+        delete_world(&to).unwrap();
+        assert!(!to.exists());
+        assert!(std::fs::read_to_string(from.join("world.txt")).unwrap().contains("name Original\n"));
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

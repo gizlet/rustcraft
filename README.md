@@ -1,8 +1,8 @@
 # Rustcraft
 
-An original block survival sandbox for Gizlet handhelds (R36S, R36MAX2), macOS and Windows, written from scratch in Rust and raylib. Explore an endless world, mine, craft, farm, build, and make it through the night. In Chinese and English.
+An original block survival sandbox for Gizlet handhelds (R36S, R36MAX2), macOS, Windows and the web, written from scratch in Rust and raylib. Explore an endless world, mine, craft, farm, build, and make it through the night. In Chinese and English.
 
-Install it from the Gizlet Store. [DESIGN.md](DESIGN.md) describes the game and how it is built.
+Install it from the Gizlet Store or choose [Play online](https://gizlet.io/play/github.com/gizlet/rustcraft) on a release with the web package. [DESIGN.md](DESIGN.md) describes the game and how it is built.
 
 ## Controls
 
@@ -33,11 +33,19 @@ Every key and button goes through [gizlet-device-input](https://github.com/gizle
 | `./scripts/dev.sh test` | Runs the tests without opening a window, including replays of real play |
 | `./scripts/dev.sh bench` | Flies the benchmark route for three minutes and prints frame times, draw calls and triangles |
 | `./scripts/dev.sh package [TARGET...]` | Builds `.gzl` packages into `dist/`; `scripts/package.sh` lists each target's tools |
+| `./scripts/dev.sh web` | Builds the WebAssembly game to `dist/web/index.html` |
+| `./scripts/dev.sh test-web` | Plays the built game in headless Chromium, standalone and inside the sandboxed Gizlet player |
 | `sh store/capture.sh` | Renders the Store cover and screenshots from a release build |
 
 Every push to `main` publishes a development release to the Gizlet Store; tag `v<version>` on `main` for a stable one.
 
-There is no browser version yet: the world streams columns through worker threads and saves to files, which the web build would need replaced. It is planned after 1.0.
+### Browser play
+
+For a web build, activate Emscripten 7.0.1, install the `wasm32-unknown-emscripten` Rust target, and use Python 3.11 or newer (`PYTHON=python3.12` selects it). Run `./scripts/dev.sh package wasm32-unknown-emscripten` to build the page and pack its `.gzl` in `dist/`.
+
+For the playtests, first run `npm ci --prefix web` and `web/node_modules/.bin/playwright install chromium`, then `./scripts/dev.sh test-web`. For manual standalone play, serve `dist/web/` over HTTP(S) with the Gizlet input SDK at `/sdk/input/1.js`. The standalone handheld case and the gizlet.io player both accept keyboard and controller input.
+
+Choose **Pause → Save and quit** before closing the page. The player keeps browser saves in the current browser profile, separately from native worlds. Different worlds can be open in different player tabs. Use one tab at a time for each world, since the last save wins if two tabs edit it. All browser worlds share the player's save quota. If a save fills it, the game shows an error and keeps the pending batch. Clearing the site's storage removes its worlds.
 
 ### Environment
 

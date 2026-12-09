@@ -13,9 +13,9 @@ Rustcraft is an original block survival sandbox. It has to run smoothly on an RK
 - **Journal**: 25 milestones in five chapters, from "chop a tree" to "wear full crystal armor", so a new player always knows what to try next.
 - **Two languages**: every string lives in `src/text.rs` as a Chinese and English pair, and all text is drawn in Gizlet Sans. The language follows `GIZLET_LANG` until the player changes it in Settings.
 
-## Threads
+## Scheduling
 
-| Thread | Work |
+| Native thread | Work |
 | --- | --- |
 | Main | Input, simulation, drawing, uploading meshes |
 | Workers (`src/jobs.rs`, up to 3) | Generating or loading columns, meshing |
@@ -23,6 +23,8 @@ Rustcraft is an original block survival sandbox. It has to run smoothly on an RK
 | Music (`src/audio.rs`) | Composing the next piece |
 
 Columns are 16×16×128 blocks split into eight sections of 16 high, and each section sits behind an `Arc`. A meshing job takes a snapshot of the 3×3 columns around its own, which costs eight pointer copies per column. An edit on the main thread copies just the section it changes (`Arc::make_mut`). Nothing is locked.
+
+In the `wasm32-unknown-emscripten` build the browser calls Rust once per animation frame. Each streaming pass executes at most two queued jobs, using the same priority, generator, lighting and mesher as native. The web view distance starts at three columns. Music composition advances one beat per frame. When the page is hidden or `guest().active()` becomes false, the game clock and music pause. Page lifecycle and host activity events also save a world in play, even after animation frames have stopped. It resets the frame delta when play resumes.
 
 ## World generation
 
@@ -59,6 +61,8 @@ The handheld's budget is about 22,000 triangles and 35 draw calls in a frame. Th
 
 Every control comes through gizlet-device-input, with the player's mapping, and the mouse is not used. While playing, the left stick walks and strafes and the right stick looks. The D-pad walks forward and back and turns, so a keyboard alone can play: the device-input defaults give it the D-pad (WASD and the arrows) and the right stick's up and down (R and F), but no keys for turning.
 
+On the web, `gizlet-device-input` consumes the Gizlet guest SDK’s mapped state and text input. The handheld shell sizes the framebuffer from `gizletViewport`, including pixel density and changes in the player’s size. In hosted play, the outer player keeps keyboard focus.
+
 ## Saving
 
 ```
@@ -79,8 +83,16 @@ A batch that fails (a full card, for example) stays queued, is joined by later s
 
 A column is generated only when it has no file. If its file cannot be read, or a newer version wrote it, the column stays out of the world (unloaded places are solid), the error shows, and it is tried again every few seconds. Its file is never written over. A damaged file is renamed `.col.damaged-<time>`, keeping its bytes, and the column is generated again.
 
+### Browser saves
+
+The shell waits for `guest().ready` before Rust restores the save files into Emscripten’s memory filesystem. In the gizlet.io player, each world has its own random identifier and its own guest storage key. A completed batch submits a checksummed snapshot of that world’s metadata, player and columns together. Creating, copying, renaming or deleting a world updates only its own key. Settings have a separate key. Two tabs can therefore save different worlds independently. If both edit the same world, the last submitted version wins. A standalone page uses one snapshot for its profile and checks for another tab’s changes before writing.
+
+The hosted player limits a game's saves to 2,000,000 UTF-16 code units, including keys and encoded values. The game checks the budget using the saves the SDK has supplied. A detectable failure restores the previous file tree and retains the batch for retry. An unreadable snapshot stops startup to preserve the stored data. Hosted writes return when the snapshot is sent to the parent frame. Immediate tab closure, a full browser profile or concurrent writes that exhaust the shared quota can prevent a submission from reaching persistent storage. Standalone writes are read back through the SDK, which can fall back to memory if the browser blocks storage access.
+
 ## Tests
 
 `./scripts/dev.sh test` runs everything without a window. It covers the noise fingerprint, meshing, lighting, collision (including slow frames, arrows and doors), inventory and crafting rules, the save format, the journal, retried saves and columns kept until they are written, and replays of real play: walking, turning with the D-pad, digging and picking up, crafting the first pickaxe, smelting, water flow, a night attack, dying and respawning, and saving then loading a world with chests, dropped items and a held stack.
+
+`./scripts/dev.sh test-web` creates a world through the menus, turns the player, saves, reloads the page and checks the restored facing in the WebAssembly build. It runs both on a standalone page and with a host using `connectFrame` and the player sandbox and CSP.
 
 `RUSTCRAFT_CAPTURE` renders one picture from a hidden window; `store/capture.sh` uses it to make the Store art.
