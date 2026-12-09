@@ -108,6 +108,14 @@ impl Controls {
         }
     }
 
+    #[cfg(target_os = "emscripten")]
+    pub fn poll_browser(&mut self, dt: f32, time: f64, editing: bool) {
+        let Some(input) = &mut self.input else { return };
+        let frame = input.read(time, editing);
+        self.update(&frame, dt);
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
     pub fn poll(&mut self, dt: f32, time: f64) {
         #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
         let read_time = {

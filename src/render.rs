@@ -608,6 +608,11 @@ impl Renderer {
         let shift = M4::translate(-base);
         let s = 1.0 / art::ATLAS_TILES as f32;
         for chunk in boxes.chunks(BATCH) {
+            // raylib's WebGL backend uploads matrix arrays verbatim (WebGL
+            // forbids GL's transpose flag). M4 already stores columns in order.
+            #[cfg(target_os = "emscripten")]
+            let mats: Vec<[f32; 16]> = chunk.iter().map(|bx| shift.mul(&bx.model).0).collect();
+            #[cfg(not(target_os = "emscripten"))]
             let mats: Vec<ffi::Matrix> = chunk.iter().map(|bx| shift.mul(&bx.model).to_raylib()).collect();
             let colors: Vec<f32> = chunk.iter().flat_map(|bx| bx.color).collect();
             let tiles: Vec<f32> = chunk
@@ -620,7 +625,7 @@ impl Renderer {
             let lights: Vec<f32> = chunk.iter().flat_map(|bx| [bx.light.0, bx.light.1]).collect();
             let n = chunk.len() as i32;
             unsafe {
-                ffi::rlSetUniformMatrices(p.loc("u_models"), mats.as_ptr(), n);
+                ffi::rlSetUniformMatrices(p.loc("u_models"), mats.as_ptr().cast(), n);
                 let v4 = ffi::rlShaderUniformDataType::RL_SHADER_UNIFORM_VEC4 as i32;
                 ffi::rlSetUniform(p.loc("u_colors"), colors.as_ptr() as *const _, v4, n);
                 ffi::rlSetUniform(p.loc("u_tiles"), tiles.as_ptr() as *const _, v4, n);

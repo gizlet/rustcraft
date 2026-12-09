@@ -26,7 +26,7 @@ pub fn default_view() -> i32 {
     if let Some(v) = std::env::var("RUSTCRAFT_VIEW").ok().and_then(|v| v.parse().ok()) {
         return v;
     }
-    if HANDHELD {
+    if HANDHELD || cfg!(target_os = "emscripten") {
         3
     } else {
         8
@@ -60,7 +60,7 @@ impl Settings {
     }
 
     pub fn max_view() -> i32 {
-        if HANDHELD {
+        if HANDHELD || cfg!(target_os = "emscripten") {
             6
         } else {
             12
@@ -95,7 +95,7 @@ impl Settings {
         s
     }
 
-    pub fn save(&self) {
+    pub fn save(&self) -> std::io::Result<()> {
         let text = format!(
             "view {}\nfov {}\nsensitivity {}\ninvert_y {}\nbobbing {}\nauto_sprint {}\nmusic {}\nsound {}\nlang {}\nperf {}\n",
             self.view,
@@ -113,8 +113,6 @@ impl Settings {
             },
             self.perf as u8
         );
-        if let Err(e) = save::write_atomic(&save::root().join("settings.txt"), text.as_bytes()) {
-            eprintln!("rustcraft: could not save settings: {e}");
-        }
+        save::write_settings(text.as_bytes())
     }
 }

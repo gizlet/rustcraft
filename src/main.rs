@@ -42,6 +42,8 @@ mod tests;
 mod text;
 mod view;
 mod world;
+#[cfg(target_os = "emscripten")]
+mod browser;
 
 use app::{App, Screen};
 use raylib_sys::{self as ffi, ConfigFlags as F};
@@ -121,9 +123,20 @@ fn main() {
         println!("{x} {y} {z}");
         return;
     }
-    dev_env();
-    find_fonts();
-    #[cfg(unix)]
+    #[cfg(target_os = "emscripten")]
+    {
+        std::env::set_var("GIZLET_FONT_DIR", "/fonts");
+        if let Err(error) = save::restore_browser() {
+            browser::startup_error(&format!("Could not open browser saves: {error}"));
+            return;
+        }
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        dev_env();
+        find_fonts();
+    }
+    #[cfg(all(unix, not(target_os = "emscripten")))]
     unsafe {
         libc::signal(libc::SIGTERM, on_term as *const () as usize);
     }
@@ -134,7 +147,7 @@ fn main() {
     if capture.is_none() {
         flags |= F::FLAG_VSYNC_HINT as u32;
     }
-    if !KMS {
+    if !KMS && !cfg!(target_os = "emscripten") {
         flags |= F::FLAG_WINDOW_RESIZABLE as u32;
         if capture.is_none() {
             flags |= F::FLAG_WINDOW_HIGHDPI as u32;
@@ -152,13 +165,16 @@ fn main() {
     unsafe {
         ffi::SetTraceLogLevel(if KMS { ffi::TraceLogLevel::LOG_INFO } else { ffi::TraceLogLevel::LOG_WARNING } as i32);
         ffi::SetConfigFlags(flags);
+        #[cfg(target_os = "emscripten")]
+        let (w, h) = browser::viewport();
+        #[cfg(not(target_os = "emscripten"))]
         let (w, h) = if KMS { (0, 0) } else { size.map_or((960, 720), |(w, h)| (w as i32, h as i32)) };
         ffi::InitWindow(w, h, c"Rustcraft".as_ptr());
         if !ffi::IsWindowReady() || ffi::rlGetShaderIdDefault() == 0 {
             eprintln!("rustcraft: the display could not be opened");
             std::process::exit(1);
         }
-        if !KMS && size.is_none() && capture.is_none() {
+        if !KMS && !cfg!(target_os = "emscripten") && size.is_none() && capture.is_none() {
             let m = ffi::GetCurrentMonitor();
             let (mw, mh) = (ffi::GetMonitorWidth(m), ffi::GetMonitorHeight(m));
             let k = ((mw as f32 * 0.8) / 960.0).min((mh as f32 * 0.8) / 720.0).max(0.6);
@@ -168,25 +184,42 @@ fn main() {
             ffi::SetWindowMinSize(480, 360);
         }
         ffi::SetExitKey(0);
-        ffi::SetTargetFPS(if capture.is_some() { 0 } else { 60 });
+        ffi::SetTargetFPS(if capture.is_some() || cfg!(target_os = "emscripten") { 0 } else { 60 });
     }
     // raylib's one batch buffer is rewritten at every flush; on Panfrost that
     // stalls the CPU. Buffers in rotation keep each flush on a fresh one.
-    let mut batch = unsafe { Box::new(ffi::rlLoadRenderBatch(24, 4096)) };
-    unsafe { ffi::rlSetRenderBatchActive(batch.as_mut()) };
+    // WebGL uses raylib's default batch. raylib 6 binds an invalid optional
+    // normal attribute while initializing additional batches on this backend.
+    #[cfg(not(target_os = "emscripten"))]
+    let batch = unsafe {
+        let mut batch = Box::new(ffi::rlLoadRenderBatch(24, 4096));
+        ffi::rlSetRenderBatchActive(batch.as_mut());
+        batch
+    };
 
     let mut seed_text: Vec<&str> = vec![include_str!("text.rs"), include_str!("content.rs"), include_str!("mobs.rs")];
     seed_text.push("←→ ×°%");
     let fonts = Fonts::new(seed_text);
     let painter = Painter::new(fonts, Theme::dark());
     let audio = audio::Audio::new(capture.is_none() && !bench && std::env::var("RUSTCRAFT_MUTE").map_or(true, |v| v != "1"));
+    #[cfg(target_os = "emscripten")]
+    let workers = 1;
+    #[cfg(not(target_os = "emscripten"))]
     let workers = env_num("RUSTCRAFT_THREADS").unwrap_or_else(|| std::thread::available_parallelism().map_or(3, |n| n.get().saturating_sub(1).clamp(1, 3)));
     let mut app = App::new(painter, audio, workers);
     app.apply_settings_public();
 
     // The handheld draws 3D at a lower resolution and scales it up.
     let scale: f32 = env_num("RUSTCRAFT_SCALE").unwrap_or(if KMS { 0.4375 } else { 1.0 });
-    let mut target: Option<(ffi::RenderTexture2D, i32, i32)> = None;
+    #[cfg(target_os = "emscripten")]
+    browser::run(app, scale);
+    #[cfg(not(target_os = "emscripten"))]
+    native_loop(app, batch, scale, capture, bench);
+}
+
+#[cfg(not(target_os = "emscripten"))]
+fn native_loop(mut app: App, batch: Box<ffi::rlRenderBatch>, scale: f32, capture: Option<String>, bench: bool) {
+    let mut target = None;
 
     if let Some(path) = &capture {
         run_capture(&mut app, path);

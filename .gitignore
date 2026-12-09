@@ -1,5 +1,6 @@
 /target
 /save
 /dist
+/web/node_modules/
 /shots
 .DS_Store

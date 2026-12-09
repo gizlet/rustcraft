@@ -15,6 +15,7 @@ use crate::save::{self, Mode, WorldInfo};
 use crate::settings::{Settings, HANDHELD};
 use crate::text::{self, fill, Text};
 use crate::view;
+#[cfg(not(target_os = "emscripten"))]
 use raylib_sys as ffi;
 use rayui::paint::Painter;
 use rayui::platform::fonts::Weight;
@@ -70,8 +71,9 @@ pub struct App {
     title_sel: usize,
     worlds_sel: usize,
     world_action: Option<usize>,
-    /// Why the last world chosen could not be opened.
+    /// Why the last world operation failed.
     world_error: Option<String>,
+    settings_error: Option<String>,
     delete_armed: f32,
     new: NewWorld,
     pub time: f32,
@@ -116,6 +118,7 @@ impl App {
             worlds_sel: 0,
             world_action: None,
             world_error: None,
+            settings_error: None,
             delete_armed: 0.0,
             new: NewWorld { name: String::new(), seed: String::new(), mode: Mode::Survival, difficulty: 1, look: 0, sel: 0 },
             time: 0.0,
@@ -446,7 +449,7 @@ impl App {
 
     fn update_title(&mut self) {
         let c = &self.controls;
-        let items = if HANDHELD { 2 } else { 3 };
+        let items = if HANDHELD || cfg!(target_os = "emscripten") { 2 } else { 3 };
         if c.nav(Button::Up) {
             self.title_sel = (self.title_sel + items - 1) % items;
             self.audio.play(S::Click, None);
@@ -459,6 +462,7 @@ impl App {
             self.audio.play(S::Click, None);
             match self.title_sel {
                 0 => {
+                    self.world_error = None;
                     self.worlds = save::list_worlds();
                     self.worlds_sel = if self.worlds.is_empty() { 0 } else { 1 };
                     self.screen = Screen::Worlds;
@@ -500,18 +504,14 @@ impl App {
                     2 => {
                         let src = self.worlds[wi].clone();
                         let dir = save::new_world_dir();
-                        if save::copy_world(&src.dir, &dir).is_ok() {
-                            let mut info = src.clone();
-                            info.dir = dir;
-                            info.name = fill(text::COPY_OF.get(), &[&src.name]);
-                            let _ = info.write();
-                        }
+                        let name = fill(text::COPY_OF.get(), &[&src.name]);
+                        self.world_error = save::copy_named_world(&src, &dir, name).err().map(|e| e.to_string());
                         self.worlds = save::list_worlds();
                         self.world_action = None;
                     }
                     _ => {
                         if self.delete_armed > 0.0 {
-                            let _ = save::delete_world(&self.worlds[wi].dir);
+                            self.world_error = save::delete_world(&self.worlds[wi].dir).err().map(|e| e.to_string());
                             self.worlds = save::list_worlds();
                             self.worlds_sel = self.worlds_sel.min(self.worlds.len());
                             self.world_action = None;
@@ -608,6 +608,8 @@ impl App {
                     saved_at: save::now_secs(),
                 };
                 if let Err(e) = std::fs::create_dir_all(&info.dir).and_then(|_| info.write()) {
+                    self.world_error = Some(e.to_string());
+                    self.screen = Screen::Worlds;
                     eprintln!("rustcraft: could not create the world: {e}");
                     return;
                 }
@@ -669,6 +671,11 @@ impl App {
     }
 
     // -------------------------------------------------------------- overlays
+
+    #[cfg(target_os = "emscripten")]
+    pub fn editing_text(&self) -> bool {
+        matches!(self.overlays.last(), Some(Overlay::Keyboard { .. }))
+    }
 
     fn update_overlay(&mut self, dt: f32) {
         let Some(top) = self.overlays.last_mut() else { return };
@@ -794,7 +801,18 @@ impl App {
                 if c.nav(Button::Up) {
                     *sel = if at >= cols { at - cols } else { (rows.len() * cols + at % 2).min(total - 1) };
                 }
-                // Typing on a real keyboard works too.
+                // In a browser even typed text belongs to the player page.
+                #[cfg(target_os = "emscripten")]
+                for ch in gizlet_device_input::web::text() {
+                    match ch {
+                        '\u{8}' => { t.pop(); }
+                        '\n' => action = Some("kb-done"),
+                        '\u{1b}' => pop = true,
+                        ch if !ch.is_control() && (!*digits || ch.is_ascii_digit()) && t.chars().count() < 24 => t.push(ch),
+                        _ => {}
+                    }
+                }
+                #[cfg(not(target_os = "emscripten"))]
                 loop {
                     let ch = unsafe { ffi::GetCharPressed() };
                     if ch <= 0 {
@@ -847,7 +865,9 @@ impl App {
                 self.apply_settings();
                 self.audio.play(S::Click, None);
             }
-            Some("save-settings") => self.settings.save(),
+            Some("save-settings") => {
+                self.settings_error = self.settings.save().err().map(|e| fill(text::SAVE_FAILED.get(), &[&e]));
+            }
             Some("respawn") => {
                 if let Some(g) = &mut self.game {
                     g.respawn();
@@ -864,7 +884,7 @@ impl App {
                             if let Some(w) = self.worlds.get_mut(i) {
                                 if !t.trim().is_empty() {
                                     w.name = t.trim().to_string();
-                                    let _ = w.write();
+                                    self.world_error = w.write().err().map(|e| e.to_string());
                                 }
                             }
                             self.worlds = save::list_worlds();
@@ -904,6 +924,7 @@ impl App {
             g.mark_all_things();
             if let Err(e) = g.save(true) {
                 eprintln!("rustcraft: saving failed: {e}");
+                g.save_error = Some(e);
             }
         }
     }
@@ -951,6 +972,11 @@ impl App {
         for i in 0..self.overlays.len() {
             self.draw_overlay(i);
         }
+        if let Some(err) = &self.settings_error {
+            let p = &mut self.painter;
+            let msg = p.fit(err, p.w - 32.0, 20.0, Weight::Bold);
+            p.text_center(&msg, p.w * 0.5, 20.0, 20.0, Weight::Bold, BAD);
+        }
     }
 
     fn logo(&mut self, cx: f32, cy: f32, size: f32) {
@@ -977,7 +1003,7 @@ impl App {
         self.logo(w / 2.0, h * 0.28, 112.0);
         self.painter.text_center(text::TITLE_SUB.get(), w / 2.0, h * 0.28 + 92.0, 26.0, Weight::Regular, INK);
         let mut items = vec![text::PLAY.get(), text::SETTINGS.get()];
-        if !HANDHELD {
+        if !HANDHELD && !cfg!(target_os = "emscripten") {
             items.push(if text::english() { "Quit" } else { "退出" });
         }
         let sel = self.title_sel;

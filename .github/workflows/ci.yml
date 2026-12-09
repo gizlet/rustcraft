@@ -170,12 +170,47 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  package-web:
+    name: Test and package (web)
+    needs: start
+    if: >-
+      !cancelled() && (
+        needs.start.outputs.run == 'true'
+        || (needs.start.result == 'skipped' && github.event_name != 'issue_comment'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    concurrency:
+      group: ci-web-${{ needs.start.outputs.number || github.run_id }}
+      cancel-in-progress: ${{ needs.start.outputs.number != '' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ needs.start.outputs.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: gizlet/.github/.github/actions/version@latest
+      - uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021
+        with:
+          version: 7.0.1
+      - run: rustup target add wasm32-unknown-emscripten
+      - run: npm ci --prefix web && web/node_modules/.bin/playwright install --with-deps chromium
+      - run: ./scripts/dev.sh package wasm32-unknown-emscripten
+      - run: ./scripts/dev.sh test-web
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gizlet-packages-web
+          path: dist/*.gzl
+          if-no-files-found: error
+          overwrite: true
+
   packages:
     name: Collect packages
-    needs: [package, package-windows, package-macos]
+    needs: [package, package-windows, package-macos, package-web]
     if: >-
       !cancelled() && needs.package.result == 'success'
       && needs.package-windows.result == 'success' && needs.package-macos.result == 'success'
+      && needs.package-web.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -208,7 +243,7 @@ jobs:
 
   finish:
     if: always() && needs.start.outputs.run == 'true'
-    needs: [start, package, package-windows, package-macos, packages]
+    needs: [start, package, package-windows, package-macos, package-web, packages]
     permissions:
       checks: write
       contents: read
@@ -219,5 +254,6 @@ jobs:
       comment_id: ${{ needs.start.outputs.comment_id }}
       result: >-
         ${{ needs.packages.result == 'success' && 'success' || ((needs.package.result == 'cancelled'
-        || needs.package-windows.result == 'cancelled' || needs.package-macos.result == 'cancelled')
+        || needs.package-windows.result == 'cancelled' || needs.package-macos.result == 'cancelled'
+        || needs.package-web.result == 'cancelled')
         && 'cancelled' || 'failure') }}
