@@ -57,7 +57,7 @@ Choose **Pause → Save and quit** before closing the page. The player keeps bro
 | `RUSTCRAFT_VIEW=N` | The default view distance in columns |
 | `RUSTCRAFT_SCALE=K` | The 3D resolution relative to the screen (0.4375 on the handheld) |
 | `RUSTCRAFT_PERF=1` | Start with the performance panel |
-| `RUSTCRAFT_CAPTURE=FILE.png` | Render one picture and exit, with `RUSTCRAFT_SCENE`, `RUSTCRAFT_POS`, `RUSTCRAFT_LOOK` and `RUSTCRAFT_SIZE`; the window stays hidden |
+| `RUSTCRAFT_CAPTURE=FILE.png` | Render one picture and exit, with `RUSTCRAFT_SCENE`, `RUSTCRAFT_POS`, `RUSTCRAFT_LOOK`, `RUSTCRAFT_SIZE` and `RUSTCRAFT_SCALE` (0.4375 draws 3D as the handheld does); the window stays hidden |
 
 On the handheld these can go in `dev.env` in the save folder, one `NAME=VALUE` a line.
 

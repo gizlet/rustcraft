@@ -222,7 +222,7 @@ fn native_loop(mut app: App, batch: Box<ffi::rlRenderBatch>, scale: f32, capture
     let mut target = None;
 
     if let Some(path) = &capture {
-        run_capture(&mut app, path);
+        run_capture(&mut app, path, scale);
         drop(app);
         unsafe {
             ffi::rlSetRenderBatchActive(std::ptr::null_mut());
@@ -353,7 +353,7 @@ fn draw_frame(app: &mut App, target: &mut Option<(ffi::RenderTexture2D, i32, i32
 }
 
 /// Renders one picture for the Store or a check, then returns.
-fn run_capture(app: &mut App, path: &str) {
+fn run_capture(app: &mut App, path: &str, scale: f32) {
     let scene = std::env::var("RUSTCRAFT_SCENE").unwrap_or_else(|_| "world".into());
     let seed: u64 = env_num("RUSTCRAFT_SEED").unwrap_or(20261209);
     let spawn = game::spawn_point(seed);
@@ -400,7 +400,7 @@ fn run_capture(app: &mut App, path: &str) {
     let mut settled = 0;
     while start.elapsed().as_secs() < 60 {
         app.capture_step(1.0 / 60.0);
-        draw_frame(app, &mut target, 1.0, None);
+        draw_frame(app, &mut target, scale, None);
         let ready = app.world_on_screen().is_none_or(|g| {
             let (d, a) = g.progress(g.radius);
             d >= a
@@ -413,7 +413,7 @@ fn run_capture(app: &mut App, path: &str) {
         }
     }
     app.capture_finish(&scene);
-    draw_frame(app, &mut target, 1.0, Some(path));
+    draw_frame(app, &mut target, scale, Some(path));
     if let Some((t, _, _)) = target {
         unsafe { ffi::UnloadRenderTexture(t) };
     }

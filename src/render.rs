@@ -607,13 +607,9 @@ impl Renderer {
         }
         let shift = M4::translate(-base);
         let s = 1.0 / art::ATLAS_TILES as f32;
+        let gles = is_gles();
         for chunk in boxes.chunks(BATCH) {
-            // raylib's WebGL backend uploads matrix arrays verbatim (WebGL
-            // forbids GL's transpose flag). M4 already stores columns in order.
-            #[cfg(target_os = "emscripten")]
-            let mats: Vec<[f32; 16]> = chunk.iter().map(|bx| shift.mul(&bx.model).0).collect();
-            #[cfg(not(target_os = "emscripten"))]
-            let mats: Vec<ffi::Matrix> = chunk.iter().map(|bx| shift.mul(&bx.model).to_raylib()).collect();
+            let mats: Vec<[f32; 16]> = chunk.iter().map(|bx| uniform_matrix(&shift.mul(&bx.model), gles)).collect();
             let colors: Vec<f32> = chunk.iter().flat_map(|bx| bx.color).collect();
             let tiles: Vec<f32> = chunk
                 .iter()
@@ -641,6 +637,20 @@ impl Renderer {
             ffi::rlDisableShader();
             ffi::rlEnableBackfaceCulling();
         }
+    }
+}
+
+/// One matrix for `rlSetUniformMatrices`. On desktop GL raylib asks GL to
+/// transpose the array; on GLES (the handheld and WebGL) it cannot, and the
+/// floats go up as they are. So GLES gets the columns in order and desktop GL
+/// their transpose, and the shader sees `m` either way. Which applies is
+/// raylib's backend at run time, not the build target: the handheld is GLES
+/// like the browser.
+fn uniform_matrix(m: &M4, gles: bool) -> [f32; 16] {
+    if gles {
+        m.0
+    } else {
+        std::array::from_fn(|i| m.0[(i % 4) * 4 + i / 4])
     }
 }
 
@@ -693,5 +703,34 @@ impl Drop for Renderer {
     fn drop(&mut self) {
         self.clusters.clear();
         unsafe { ffi::UnloadTexture(self.atlas) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::v3;
+
+    /// The matrix a shader receives from glUniformMatrix4fv: the floats read
+    /// as columns, transposed first when GL is asked to.
+    fn received(data: [f32; 16], transpose: bool) -> [f32; 16] {
+        if transpose {
+            std::array::from_fn(|i| data[(i % 4) * 4 + i / 4])
+        } else {
+            data
+        }
+    }
+
+    #[test]
+    fn box_matrices_reach_the_shader_unchanged_on_gl_and_gles() {
+        let m = M4::translate(v3(3.0, -2.0, 7.5)).mul(&M4::rot_y(0.7)).mul(&M4::rot_x(-0.3));
+        // Desktop GL: raylib passes transpose = true.
+        assert_eq!(received(uniform_matrix(&m, false), true), m.0);
+        // GLES, on the handheld and in the browser: transpose = false.
+        assert_eq!(received(uniform_matrix(&m, true), false), m.0);
+        // The desktop order is raylib's own Matrix layout, as before.
+        let r = m.to_raylib();
+        let fields = [r.m0, r.m4, r.m8, r.m12, r.m1, r.m5, r.m9, r.m13, r.m2, r.m6, r.m10, r.m14, r.m3, r.m7, r.m11, r.m15];
+        assert_eq!(uniform_matrix(&m, false), fields);
     }
 }
