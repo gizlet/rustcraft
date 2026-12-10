@@ -60,6 +60,7 @@ pub struct Controls {
     pub left: (f32, f32),
     pub right: (f32, f32),
     swap_ab: bool,
+    keyboard_is_gamepad: bool,
     /// Some input arrived this frame.
     pub active: bool,
     #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
@@ -98,6 +99,7 @@ impl Controls {
             left: (0.0, 0.0),
             right: (0.0, 0.0),
             swap_ab,
+            keyboard_is_gamepad: false,
             active: false,
             #[cfg(all(target_os = "linux", feature = "gizlet-os"))]
             evdev_mtime: None,
@@ -109,9 +111,9 @@ impl Controls {
     }
 
     #[cfg(target_os = "emscripten")]
-    pub fn poll_browser(&mut self, dt: f32, time: f64, editing: bool) {
+    pub fn poll_browser(&mut self, dt: f32, time: f64) {
         let Some(input) = &mut self.input else { return };
-        let frame = input.read(time, editing);
+        let frame = input.read(time);
         self.update(&frame, dt);
     }
 
@@ -134,7 +136,7 @@ impl Controls {
         #[cfg(not(all(target_os = "linux", feature = "gizlet-os")))]
         let read_time = time;
         let Some(input) = &mut self.input else { return };
-        let frame = input.read(read_time, false);
+        let frame = input.read(read_time);
         self.update(&frame, dt);
     }
 
@@ -174,6 +176,7 @@ impl Controls {
         self.prev = self.cur;
         self.cur = buttons;
         self.taps = frame.presses;
+        self.keyboard_is_gamepad = frame.keyboard_is_gamepad;
         self.active = buttons.iter().any(|b| *b) || self.left != (0.0, 0.0) || self.right != (0.0, 0.0);
         for i in 0..BUTTONS {
             self.held_time[i] = if self.cur[i] { self.held_time[i] + dt } else { 0.0 };
@@ -193,6 +196,10 @@ impl Controls {
 
     pub fn released(&self, b: Button) -> bool {
         !self.cur[b as usize] && self.prev[b as usize]
+    }
+
+    pub fn keyboard_is_gamepad(&self) -> bool {
+        self.keyboard_is_gamepad
     }
 
     pub fn held_for(&self, b: Button) -> f32 {
