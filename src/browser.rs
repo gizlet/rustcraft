@@ -86,7 +86,7 @@ extern "C" fn frame(ptr: *mut c_void) {
         }
     }
     app.fps = app.fps * 0.95 + 0.05 / dt.max(0.001);
-    app.controls.poll_browser(dt, unsafe { ffi::GetTime() }, app.editing_text());
+    app.controls.poll_browser(dt, unsafe { ffi::GetTime() });
     app.update(dt);
     draw_frame(app, &mut state.target, state.scale, None);
     app.frame_ms = app.frame_ms * 0.9 + now.elapsed().as_secs_f32() * 100.0;

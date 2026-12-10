@@ -672,13 +672,12 @@ impl App {
 
     // -------------------------------------------------------------- overlays
 
-    #[cfg(target_os = "emscripten")]
-    pub fn editing_text(&self) -> bool {
-        matches!(self.overlays.last(), Some(Overlay::Keyboard { .. }))
-    }
-
     fn update_overlay(&mut self, dt: f32) {
-        let Some(top) = self.overlays.last_mut() else { return };
+        let Some(top) = self.overlays.last_mut() else {
+            #[cfg(not(target_os = "emscripten"))]
+            while unsafe { ffi::GetCharPressed() } > 0 {}
+            return;
+        };
         let c = &self.controls;
         let mut pop = false;
         let mut push: Option<Overlay> = None;
@@ -801,28 +800,21 @@ impl App {
                 if c.nav(Button::Up) {
                     *sel = if at >= cols { at - cols } else { (rows.len() * cols + at % 2).min(total - 1) };
                 }
-                // In a browser even typed text belongs to the player page.
-                #[cfg(target_os = "emscripten")]
-                for ch in gizlet_device_input::web::text() {
-                    match ch {
-                        '\u{8}' => { t.pop(); }
-                        '\n' => action = Some("kb-done"),
-                        '\u{1b}' => pop = true,
-                        ch if !ch.is_control() && (!*digits || ch.is_ascii_digit()) && t.chars().count() < 24 => t.push(ch),
-                        _ => {}
-                    }
-                }
                 #[cfg(not(target_os = "emscripten"))]
-                loop {
-                    let ch = unsafe { ffi::GetCharPressed() };
-                    if ch <= 0 {
-                        break;
-                    }
-                    if let Some(ch) = char::from_u32(ch as u32) {
-                        if (!*digits || ch.is_ascii_digit()) && t.chars().count() < 24 {
-                            t.push(ch);
+                if !c.keyboard_is_gamepad() {
+                    loop {
+                        let ch = unsafe { ffi::GetCharPressed() };
+                        if ch <= 0 {
+                            break;
+                        }
+                        if let Some(ch) = char::from_u32(ch as u32) {
+                            if (!*digits || ch.is_ascii_digit()) && t.chars().count() < 24 {
+                                t.push(ch);
+                            }
                         }
                     }
+                } else {
+                    while unsafe { ffi::GetCharPressed() } > 0 {}
                 }
                 if c.pressed(Button::A) {
                     let s = *sel;
