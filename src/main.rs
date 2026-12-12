@@ -14,7 +14,7 @@
 //! - `RUSTCRAFT_BENCH=1`: the benchmark flight: a fixed seed and route for
 //!   three minutes, then frame times, draw calls and triangles are printed.
 //! - `RUSTCRAFT_CAPTURE=FILE.png`: render one picture and exit, with
-//!   `RUSTCRAFT_SCENE` (`title`, `world`, `hud`, `inspect`, `inventory`, `cover`, `night`),
+//!   `RUSTCRAFT_SCENE` (`title`, `world`, `hud`, `inspect`, `inventory`, `cover`, `night`, `animals`, `ride`, `saddle`),
 //!   `RUSTCRAFT_SEED`, `RUSTCRAFT_POS=x,y,z`, `RUSTCRAFT_LOOK=yaw,pitch`,
 //!   `RUSTCRAFT_PHASE` (0–1 through the day) and `RUSTCRAFT_SIZE=WxH`.
 

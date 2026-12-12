@@ -56,8 +56,8 @@ actions = { zh-CN = "跳跃或确认；创造模式双击飞行" }
 
 [[controls]]
 button = "b"
-action = "Sneak (hold) or go back"
-actions = { zh-CN = "潜行（按住）或返回" }
+action = "Sneak (hold), dismount or go back"
+actions = { zh-CN = "潜行（按住）、下马或返回" }
 
 [[controls]]
 button = "x"
@@ -71,8 +71,8 @@ actions = { zh-CN = "扔出手里的物品" }
 
 [[controls]]
 button = "l"
-action = "L1 previous slot; L2 place, use or eat"
-actions = { zh-CN = "L1 快捷栏左移；L2 放置、使用、吃" }
+action = "L1 previous slot, L2 place, use, eat or ride"
+actions = { zh-CN = "L1 快捷栏左移，L2 放置、使用、吃或骑马" }
 
 [[controls]]
 button = "r"

@@ -21,11 +21,19 @@ pub enum Kind {
     Mossling = 3,
     Shardmite = 4,
     Wisp = 5,
+    // These numbers are stored in world columns. Append new kinds at the end.
+    Cat = 6,
+    Dog = 7,
+    Pony = 8,
 }
 
 impl Kind {
     pub fn from(n: u8) -> Option<Kind> {
-        [Kind::Puffbird, Kind::Hornox, Kind::Fluffle, Kind::Mossling, Kind::Shardmite, Kind::Wisp].get(n as usize).copied()
+        use Kind::*;
+        [Puffbird, Hornox, Fluffle, Mossling, Shardmite, Wisp, Cat, Dog, Pony].get(n as usize).copied()
+    }
+    pub fn likes_wheat(self) -> bool {
+        matches!(self, Kind::Puffbird | Kind::Hornox | Kind::Fluffle)
     }
     pub fn hostile(self) -> bool {
         matches!(self, Kind::Mossling | Kind::Shardmite | Kind::Wisp)
@@ -74,7 +82,7 @@ pub struct KindDef {
 
 use Anim::*;
 
-pub static KINDS: [KindDef; 6] = [
+pub static KINDS: [KindDef; 9] = [
     KindDef {
         name: t("团子鸟", "Puffbird"),
         health: 4.0,
@@ -197,6 +205,92 @@ pub static KINDS: [KindDef; 6] = [
             p((0.0, 1.0, 0.0), (0.2, 0.12, 0.2), 0x3B2C24, Bob),
         ],
     },
+    KindDef {
+        name: t("小猫", "Cat"),
+        health: 6.0,
+        speed: 1.65,
+        half: 0.26,
+        height: 0.73,
+        damage: 0.0,
+        parts: &[
+            // Ginger tabby with a cream bib, striped back and upturned tail.
+            p((0.0, 0.32, 0.04), (0.34, 0.3, 0.65), 0xED953E, Still),
+            p((0.0, 0.31, -0.25), (0.3, 0.29, 0.16), 0xFFF1D5, Still),
+            p((0.0, 0.41, 0.03), (0.35, 0.14, 0.065), 0xAE5025, Still),
+            p((0.0, 0.41, 0.2), (0.35, 0.14, 0.065), 0xAE5025, Still),
+            p((0.0, 0.51, -0.32), (0.45, 0.35, 0.34), 0xF5A44D, Head),
+            p((-0.155, 0.735, -0.31), (0.125, 0.16, 0.13), 0xB2592A, Head),
+            p((0.155, 0.735, -0.31), (0.125, 0.16, 0.13), 0xB2592A, Head),
+            p((-0.122, 0.52, -0.497), (0.066, 0.09, 0.025), 0x22322F, Head),
+            p((0.122, 0.52, -0.497), (0.066, 0.09, 0.025), 0x22322F, Head),
+            p((0.0, 0.423, -0.5), (0.224, 0.116, 0.08), 0xFFF1D5, Head),
+            p((0.0, 0.465, -0.548), (0.06, 0.04, 0.024), 0xA94F46, Head),
+            p((-0.11, 0.11, -0.19), (0.105, 0.22, 0.11), 0xFFF1D5, LegA),
+            p((0.11, 0.11, -0.19), (0.105, 0.22, 0.11), 0xFFF1D5, LegB),
+            p((-0.11, 0.11, 0.27), (0.105, 0.22, 0.11), 0xD47732, LegB),
+            p((0.11, 0.11, 0.27), (0.105, 0.22, 0.11), 0xD47732, LegA),
+            p((0.0, 0.52, 0.39), (0.09, 0.4, 0.1), 0xD47732, Bob),
+            p((0.0, 0.73, 0.44), (0.09, 0.1, 0.2), 0xFFF1D5, Bob),
+        ],
+    },
+    KindDef {
+        name: t("小狗", "Dog"),
+        health: 8.0,
+        speed: 1.95,
+        half: 0.31,
+        height: 0.87,
+        damage: 0.0,
+        parts: &[
+            p((0.0, 0.45, 0.06), (0.43, 0.42, 0.77), 0xFFF0CC, Still),
+            p((0.0, 0.54, 0.14), (0.45, 0.27, 0.49), 0x52352C, Still),
+            p((0.0, 0.66, -0.375), (0.48, 0.45, 0.39), 0xBD6B37, Head),
+            p((-0.26, 0.65, -0.31), (0.115, 0.39, 0.26), 0x4B2C26, Head),
+            p((0.26, 0.65, -0.31), (0.115, 0.39, 0.26), 0x4B2C26, Head),
+            p((0.0, 0.74, -0.573), (0.097, 0.28, 0.022), 0xFFF0CC, Head),
+            p((-0.13, 0.689, -0.58), (0.067, 0.08, 0.028), 0x271D26, Head),
+            p((0.13, 0.689, -0.58), (0.067, 0.08, 0.028), 0x271D26, Head),
+            p((0.0, 0.545, -0.6), (0.315, 0.19, 0.215), 0xFFF0CC, Head),
+            p((0.0, 0.607, -0.713), (0.13, 0.083, 0.06), 0x30212B, Head),
+            p((0.0, 0.44, -0.68), (0.09, 0.095, 0.055), 0xF08077, Head),
+            p((-0.136, 0.148, -0.21), (0.14, 0.296, 0.15), 0xF1DBB5, LegA),
+            p((0.136, 0.148, -0.21), (0.14, 0.296, 0.15), 0xF1DBB5, LegB),
+            p((-0.136, 0.148, 0.32), (0.14, 0.296, 0.15), 0xF1DBB5, LegB),
+            p((0.136, 0.148, 0.32), (0.14, 0.296, 0.15), 0xF1DBB5, LegA),
+            p((0.0, 0.62, 0.49), (0.12, 0.28, 0.14), 0xB56230, Bob),
+            p((0.0, 0.77, 0.55), (0.13, 0.13, 0.2), 0xFFF0CC, Bob),
+        ],
+    },
+    KindDef {
+        name: t("小马", "Pony"),
+        health: 16.0,
+        speed: 1.8,
+        half: 0.47,
+        height: 1.65,
+        damage: 0.0,
+        parts: &[
+            // Chestnut coat, dark mane, cream blaze and a two-tone saddle blanket.
+            p((0.0, 0.925, 0.04), (0.75, 0.57, 1.31), 0xAA5935, Still),
+            p((0.0, 1.1, 0.03), (0.78, 0.26, 0.67), 0x146D72, Still),
+            p((0.0, 0.975, 0.03), (0.79, 0.046, 0.68), 0xFFD075, Still),
+            p((0.0, 1.25, -0.49), (0.44, 0.68, 0.42), 0xB9663D, Still),
+            p((0.0, 1.45, -0.32), (0.25, 0.52, 0.18), 0x482835, Still),
+            p((0.0, 1.54, -0.69), (0.49, 0.44, 0.54), 0xBD693E, Head),
+            p((0.0, 1.76, -0.59), (0.23, 0.09, 0.58), 0x482835, Head),
+            p((-0.17, 1.84, -0.54), (0.096, 0.2, 0.115), 0x8A462D, Head),
+            p((0.17, 1.84, -0.54), (0.096, 0.2, 0.115), 0x8A462D, Head),
+            p((-0.242, 1.56, -0.8), (0.039, 0.091, 0.085), 0x271D26, Head),
+            p((0.242, 1.56, -0.8), (0.039, 0.091, 0.085), 0x271D26, Head),
+            p((0.0, 1.56, -0.958), (0.13, 0.39, 0.04), 0xFFF0D3, Head),
+            p((0.0, 1.32, -0.946), (0.45, 0.235, 0.41), 0xE4AF84, Head),
+            p((-0.13, 1.32, -1.155), (0.064, 0.056, 0.022), 0x492A24, Head),
+            p((0.13, 1.32, -1.155), (0.064, 0.056, 0.022), 0x492A24, Head),
+            p((-0.23, 0.34, -0.38), (0.18, 0.68, 0.2), 0x733920, LegA),
+            p((0.23, 0.34, -0.38), (0.18, 0.68, 0.2), 0x733920, LegB),
+            p((-0.23, 0.34, 0.48), (0.18, 0.68, 0.2), 0x733920, LegB),
+            p((0.23, 0.34, 0.48), (0.18, 0.68, 0.2), 0x733920, LegA),
+            p((0.0, 0.82, 0.735), (0.22, 0.75, 0.22), 0x482835, Bob),
+        ],
+    },
 ];
 
 const WOOL_COLORS: [u32; 4] = [0xEDEBE4, 0x9A9A9E, 0x8A6446, 0x3A3836];
@@ -299,6 +393,7 @@ impl Mob {
             Kind::Mossling => add(it::MOSS, 1, 2, rng),
             Kind::Shardmite => add(it::SHARD, 0, 2, rng),
             Kind::Wisp => add(it::GLOWDUST, 1, 2, rng),
+            Kind::Cat | Kind::Dog | Kind::Pony => {}
         }
         out
     }
@@ -603,7 +698,7 @@ impl Entities {
             let mut want = V3::ZERO;
             let mut speed = d.speed;
             match m.kind {
-                Kind::Puffbird | Kind::Hornox | Kind::Fluffle => {
+                Kind::Puffbird | Kind::Hornox | Kind::Fluffle | Kind::Cat | Kind::Dog | Kind::Pony => {
                     if m.flee > 0.0 {
                         let away = v3(-to_player.x, 0.0, -to_player.z).norm();
                         want = away;
@@ -613,7 +708,7 @@ impl Entities {
                         if want.len() < 1.2 {
                             want = V3::ZERO;
                         }
-                    } else if cx.player_holds_wheat && dist < 8.0 && dist > 2.0 && m.age >= 0.0 {
+                    } else if cx.player_holds_wheat && m.kind.likes_wheat() && dist < 8.0 && dist > 2.0 && m.age >= 0.0 {
                         want = v3(to_player.x, 0.0, to_player.z);
                     } else {
                         if m.think <= 0.0 {

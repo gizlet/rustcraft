@@ -286,7 +286,8 @@ impl App {
                 self.overlays.push(Overlay::Journal { sel: 6, scroll: 0 });
             }
             "dead" => self.overlays.push(Overlay::Dead { sel: 0 }),
-            "hud" => {}
+            "hud" | "ride" | "saddle" => {}
+            "animals" => g.player.inv.slots[0] = Stack::EMPTY,
             "inspect" => g.select_hold = Some(1.0),
             _ => {
                 g.preview = true;
@@ -312,6 +313,29 @@ impl App {
     /// Last touches before the picture: creatures in view.
     pub fn capture_finish(&mut self, scene: &str) {
         let Some(g) = &mut self.game else { return };
+        if matches!(scene, "ride" | "saddle") {
+            let at = g.player.body.pos;
+            g.ents.spawn(crate::mobs::Kind::Pony, at, &mut g.rng);
+            g.mount(g.ents.mobs.len() - 1);
+            g.player.third_person = scene == "ride";
+        }
+        if scene == "animals" {
+            use crate::mobs::Kind;
+            let p = g.player.body.pos;
+            let (sin, cos) = g.player.yaw.sin_cos();
+            for (kind, side, distance, turn) in [
+                (Kind::Cat, -1.55, 2.8, 2.68),
+                (Kind::Pony, 0.24, 2.96, 4.06),
+                (Kind::Dog, 1.5, 3.1, 3.64),
+            ] {
+                let mut pos = p + v3(sin, 0.0, -cos) * distance + v3(cos, 0.0, sin) * side;
+                let (x, _, z) = pos.floor_i();
+                if let Some(y) = g.world.ground(x, z) {
+                    pos.y = (y + 1) as f32;
+                    g.ents.spawn(kind, pos, &mut g.rng).yaw = g.player.yaw + turn;
+                }
+            }
+        }
         if matches!(scene, "world" | "cover" | "hud" | "night") {
             let p = g.player.body.pos;
             let f = g.player.forward();
@@ -956,7 +980,7 @@ impl App {
                 if let Some(g) = &self.game {
                     // Under a menu or the inventory the HUD would show through: leave it out.
                     if self.overlays.is_empty() {
-                        hud::hud(&mut self.painter, &self.icons, g, aim, self.fps, self.frame_ms, &self.settings);
+                        hud::hud(&mut self.painter, &self.icons, g, aim, self.fps, self.frame_ms, &self.settings, &self.controls);
                     }
                 }
             }
