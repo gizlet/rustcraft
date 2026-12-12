@@ -86,5 +86,5 @@ actions = { zh-CN = "暂停" }
 
 [[controls]]
 button = "select"
-action = "Journal"
-actions = { zh-CN = "手册" }
+action = "Tap for the journal, hold for target details"
+actions = { zh-CN = "短按打开手册，长按查看准星目标详情" }

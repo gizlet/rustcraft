@@ -287,6 +287,7 @@ impl App {
             }
             "dead" => self.overlays.push(Overlay::Dead { sel: 0 }),
             "hud" => {}
+            "inspect" => g.select_hold = Some(1.0),
             _ => {
                 g.preview = true;
                 self.hide_hud = true;

@@ -47,6 +47,7 @@ pub enum Open {
     Journal,
 }
 
+const INSPECT_DELAY: f32 = 0.32;
 const WALK: f32 = 4.3;
 const SPRINT: f32 = 5.7;
 const SNEAK: f32 = 1.4;
@@ -55,6 +56,10 @@ const GRAVITY: f32 = 28.0;
 const JUMP: f32 = 8.5;
 
 impl Game {
+    pub fn inspecting(&self) -> bool {
+        self.select_hold.is_some_and(|held| held >= INSPECT_DELAY)
+    }
+
     pub fn reach(&self) -> f32 {
         if self.creative() {
             6.0
@@ -185,6 +190,9 @@ impl Game {
             }
             self.idle = idle;
         }
+        if open.is_some() || c.is_none() || self.sleeping > 0.0 || self.player.dead {
+            self.select_hold = None;
+        }
         let holds_wheat = self.player.held().id == it::WHEAT;
         let ctx = crate::mobs::Ctx {
             world: &self.world,
@@ -245,8 +253,14 @@ impl Game {
         if c.pressed(Button::Start) {
             return Some(Open::Pause);
         }
-        if c.pressed(Button::Select) {
-            return Some(Open::Journal);
+        // A short press opens the journal on release. A quick tap can also
+        // arrive as a press with the button already up in the same frame.
+        if c.pressed(Button::Select) || self.select_hold.is_some() {
+            if c.down(Button::Select) {
+                self.select_hold = Some(c.held_for(Button::Select));
+            } else if self.select_hold.take().unwrap_or_default() < INSPECT_DELAY {
+                return Some(Open::Journal);
+            }
         }
         if c.pressed(Button::X) {
             return Some(Open::Inventory);

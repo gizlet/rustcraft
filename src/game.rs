@@ -261,6 +261,8 @@ pub struct Game {
     pub events: Vec<Event>,
     pub toasts: Vec<Toast>,
     pub sleeping: f32,
+    /// Only a Select press that started in play can open the journal on release.
+    pub(crate) select_hold: Option<f32>,
     pub status: Option<(String, f32)>,
     pub save_error: Option<String>,
     pub jobs_cap: usize,
@@ -329,6 +331,7 @@ impl Game {
             events: Vec::new(),
             toasts: Vec::new(),
             sleeping: 0.0,
+            select_hold: None,
             status: None,
             save_error: unreadable,
             jobs_cap: workers * 3,
