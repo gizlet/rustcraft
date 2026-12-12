@@ -17,6 +17,7 @@ pub struct Settings {
     pub sound: i32,
     /// `None` follows the system.
     pub english: Option<bool>,
+    pub target_names: bool,
     pub perf: bool,
 }
 
@@ -45,6 +46,7 @@ impl Default for Settings {
             music: 60,
             sound: 80,
             english: None,
+            target_names: true,
             perf: std::env::var("RUSTCRAFT_PERF").is_ok_and(|v| v == "1"),
         }
     }
@@ -68,8 +70,12 @@ impl Settings {
     }
 
     pub fn load() -> Settings {
+        let text = std::fs::read_to_string(save::root().join("settings.txt")).unwrap_or_default();
+        Self::parse(&text)
+    }
+
+    fn parse(text: &str) -> Settings {
         let mut s = Settings::default();
-        let Ok(text) = std::fs::read_to_string(save::root().join("settings.txt")) else { return s };
         for line in text.lines() {
             let (k, v) = line.split_once(' ').unwrap_or((line, ""));
             let n = v.parse::<i32>().ok();
@@ -88,6 +94,7 @@ impl Settings {
                     "zh" => Some(false),
                     _ => None,
                 },
+                "target_names" => s.target_names = on,
                 "perf" => s.perf = on,
                 _ => {}
             }
@@ -95,9 +102,9 @@ impl Settings {
         s
     }
 
-    pub fn save(&self) -> std::io::Result<()> {
-        let text = format!(
-            "view {}\nfov {}\nsensitivity {}\ninvert_y {}\nbobbing {}\nauto_sprint {}\nmusic {}\nsound {}\nlang {}\nperf {}\n",
+    fn to_text(&self) -> String {
+        format!(
+            "view {}\nfov {}\nsensitivity {}\ninvert_y {}\nbobbing {}\nauto_sprint {}\nmusic {}\nsound {}\nlang {}\ntarget_names {}\nperf {}\n",
             self.view,
             self.fov,
             self.sensitivity,
@@ -111,8 +118,27 @@ impl Settings {
                 Some(false) => "zh",
                 None => "system",
             },
+            self.target_names as u8,
             self.perf as u8
-        );
-        save::write_settings(text.as_bytes())
+        )
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        save::write_settings(self.to_text().as_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn target_names_default_on_for_old_settings_and_remember_the_choice() {
+        let mut settings = Settings::parse("lang en\nperf 1\n");
+        assert!(settings.target_names);
+        for enabled in [false, true] {
+            settings.target_names = enabled;
+            assert_eq!(Settings::parse(&settings.to_text()), settings);
+        }
     }
 }

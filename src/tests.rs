@@ -109,6 +109,23 @@ fn the_player_lands_and_walks() {
 }
 
 #[test]
+fn target_names_follow_the_closest_aimable_block_or_creature() {
+    let mut g = world("target-names", Mode::Survival);
+    g.player.body.pos.y = 120.0;
+    g.player.pitch = 0.0;
+    let eye = g.player.eye();
+    let (x, y, z) = eye.floor_i();
+    g.world.set(x, y, z - 6, b::STONE, 0);
+    assert_eq!(g.aim().name(&g), None); // Beyond survival reach.
+    g.world.set(x, y, z - 3, b::ORE_COAL, 0);
+    assert_eq!(g.aim().name(&g), Some(content::block(b::ORE_COAL).name));
+    g.ents.spawn(Kind::Puffbird, eye + v3(0.0, -0.2, -1.5), &mut g.rng);
+    assert_eq!(g.aim().name(&g), Some(Kind::Puffbird.def().name));
+    g.player.pitch = 1.5;
+    assert_eq!(g.aim().name(&g), None);
+}
+
+#[test]
 fn digging_the_ground_drops_it_into_the_inventory() {
     let mut g = world("dig", Mode::Survival);
     let mut pad = Pad::new();

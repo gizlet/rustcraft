@@ -216,11 +216,11 @@ fn hand(game: &Game, view: &View, out: &mut Vec<BoxDraw>) {
     }
 }
 
-/// Draws the world into the current target of `w`×`h` pixels.
-pub fn draw(game: &mut Game, s: &Settings, time: f32, w: f32, h: f32) {
+/// Draws the world and returns the same target for the HUD and the outline.
+pub fn draw(game: &mut Game, s: &Settings, time: f32, w: f32, h: f32) -> Aim {
     let view = camera(game, s, w / h);
     let env = game.env(time);
-    let Some(atlas) = game.renderer.as_ref().map(|r| r.atlas) else { return };
+    let Some(atlas) = game.renderer.as_ref().map(|r| r.atlas) else { return Aim::Nothing };
     sky(game, &view, w, h, atlas);
     let radius = game.radius;
     if let Some(r) = &mut game.renderer {
@@ -236,8 +236,10 @@ pub fn draw(game: &mut Game, s: &Settings, time: f32, w: f32, h: f32) {
         m.draw(light_at(world, m.center()), &mut boxes);
     }
     game.ents.draw_small(world, &mut boxes);
+    let mut aim = Aim::Nothing;
     if !game.preview && !game.player.dead {
-        if let Aim::Block(hit) = game.aim() {
+        aim = game.aim();
+        if let Aim::Block(hit) = aim {
             let (x, y, z) = hit.pos;
             let c = v3(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
             let t = 0.012;
@@ -286,4 +288,5 @@ pub fn draw(game: &mut Game, s: &Settings, time: f32, w: f32, h: f32) {
         ffi::rlDisableDepthTest();
         ffi::rlEnableColorBlend();
     }
+    aim
 }

@@ -22,6 +22,20 @@ pub enum Aim {
     Mob(usize, f32),
 }
 
+impl Aim {
+    /// Use the world block's own name, even if it drops a different item.
+    pub fn name(self, game: &Game) -> Option<text::Text> {
+        match self {
+            Aim::Nothing => None,
+            Aim::Block(hit) => {
+                let (x, y, z) = hit.pos;
+                Some(content::block(game.world.get(x, y, z)).name)
+            }
+            Aim::Mob(i, _) => Some(game.ents.mobs[i].kind.def().name),
+        }
+    }
+}
+
 /// A screen the player's action opens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Open {

@@ -142,6 +142,7 @@ pub const MUSIC: Text = t("音乐音量", "Music volume");
 pub const SOUND: Text = t("音效音量", "Sound volume");
 pub const LANGUAGE: Text = t("语言", "Language");
 pub const LANG_NAME: Text = t("简体中文", "English");
+pub const TARGET_NAMES: Text = t("准星名称提示", "Show target names");
 pub const PERF: Text = t("性能面板", "Performance panel");
 pub const ON: Text = t("开", "On");
 pub const OFF: Text = t("关", "Off");
