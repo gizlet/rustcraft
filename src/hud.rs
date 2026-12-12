@@ -174,6 +174,22 @@ pub fn panel(p: &mut Painter, x: f32, y: f32, w: f32, h: f32) {
     p.rect(x, y, w, h, 18.0, PANEL);
 }
 
+const TARGET_SIZE: f32 = 24.0;
+const HINT_SIZE: f32 = 18.0;
+
+/// Large rayui atlases omit the body seed. Queue both languages before the
+/// first frame at each scale so a new target never spends a frame as `?`.
+pub fn prewarm_targets(p: &mut Painter) {
+    for name in crate::mobs::KINDS.iter().map(|k| k.name).chain(content::BLOCKS.iter().map(|b| b.name)) {
+        p.prewarm_text(name.zh, TARGET_SIZE, Weight::Bold);
+        p.prewarm_text(name.en, TARGET_SIZE, Weight::Bold);
+    }
+    for hint in [text::MOUNT, text::HOLD_SELECT, text::JUMP, text::DISMOUNT] {
+        p.prewarm_text(hint.zh, HINT_SIZE, Weight::Regular);
+        p.prewarm_text(hint.en, HINT_SIZE, Weight::Regular);
+    }
+}
+
 /// While Select is held, use the same live target as the outline. The tool
 /// requirement comes from the block definition and the actual mining check.
 fn inspect(p: &mut Painter, icons: &Icons, game: &Game, aim: Aim) {
@@ -217,7 +233,7 @@ fn inspect(p: &mut Painter, icons: &Icons, game: &Game, aim: Aim) {
         }
         Aim::Nothing => return,
     };
-    let mut header = p.measure(name.get(), 24.0, Weight::Bold) + p.measure(note.get(), 20.0, Weight::Bold) + 128.0;
+    let mut header = p.measure(name.get(), TARGET_SIZE, Weight::Bold) + p.measure(note.get(), 20.0, Weight::Bold) + 128.0;
     if let Some(pick) = pick_name {
         header += p.measure(pick, 20.0, Weight::Bold) + 8.0;
     }
@@ -229,7 +245,7 @@ fn inspect(p: &mut Painter, icons: &Icons, game: &Game, aim: Aim) {
         icons.draw(p, id as u16, left, 30.0, 36.0, 1.0);
         left += 46.0;
     }
-    p.text_mid(name.get(), left, 48.0, 24.0, Weight::Bold, GOLD);
+    p.text_mid(name.get(), left, 48.0, TARGET_SIZE, Weight::Bold, GOLD);
     let mut right = x + width - 22.0;
     if let Some(pick) = pick_name {
         right -= p.text_right(pick, right, 48.0, 20.0, Weight::Bold, color) + 8.0;
@@ -271,25 +287,25 @@ pub fn hud(p: &mut Painter, icons: &Icons, game: &Game, aim: Aim, fps: f32, fram
     } else if pl.pony.is_some() {
         let jump = text::JUMP.get();
         let off = text::DISMOUNT.get();
-        let width = 96.0 + p.measure(jump, 18.0, Weight::Regular) + p.measure(off, 18.0, Weight::Regular);
+        let width = 96.0 + p.measure(jump, HINT_SIZE, Weight::Regular) + p.measure(off, HINT_SIZE, Weight::Regular);
         let mut x = cx - width / 2.0;
         p.rect(x - 12.0, 22.0, width + 24.0, 44.0, 10.0, rgba(0x14121C, 205));
         x += key(p, ctl.label(Button::A), x, 44.0) + 8.0;
-        x += p.text_mid(jump, x, 44.0, 18.0, Weight::Regular, INK) + 24.0;
+        x += p.text_mid(jump, x, 44.0, HINT_SIZE, Weight::Regular, INK) + 24.0;
         x += key(p, ctl.label(Button::B), x, 44.0) + 8.0;
-        p.text_mid(off, x, 44.0, 18.0, Weight::Regular, INK);
+        p.text_mid(off, x, 44.0, HINT_SIZE, Weight::Regular, INK);
     } else if settings.target_names {
         if let Some(name) = aim.name(game) {
             let label = name.get();
             let pony = matches!(aim, Aim::Mob(i, _) if game.ents.mobs[i].kind == crate::mobs::Kind::Pony);
             let hint = if pony { text::MOUNT } else { text::HOLD_SELECT }.get();
             let show_hint = !settings.perf && game.toasts.is_empty();
-            let extra = if show_hint { p.measure(hint, 18.0, Weight::Regular) + 18.0 } else { 0.0 };
-            let width = p.measure(label, 24.0, Weight::Bold) + 36.0 + extra;
+            let extra = if show_hint { p.measure(hint, HINT_SIZE, Weight::Regular) + 18.0 } else { 0.0 };
+            let width = p.measure(label, TARGET_SIZE, Weight::Bold) + 36.0 + extra;
             p.rect(cx - width / 2.0, 22.0, width, 44.0, 10.0, rgba(0x14121C, 205));
-            p.text_center(label, cx - extra / 2.0, 44.0, 24.0, Weight::Bold, INK);
+            p.text_center(label, cx - extra / 2.0, 44.0, TARGET_SIZE, Weight::Bold, INK);
             if show_hint {
-                p.text_right(hint, cx + width / 2.0 - 18.0, 44.0, 18.0, Weight::Regular, GOLD);
+                p.text_right(hint, cx + width / 2.0 - 18.0, 44.0, HINT_SIZE, Weight::Regular, GOLD);
             }
         }
     }
@@ -417,4 +433,30 @@ pub fn seed_texts() -> Vec<String> {
     }
     v.push("0123456789×/%：，。、？！（）“”".to_string());
     v
+}
+
+#[test]
+fn first_target_frame_has_glyphs_even_after_hotbar_digits() {
+    use rayui::platform::fonts::Fonts;
+    use rayui::theme::Theme;
+
+    let mut p = Painter::new(Fonts::new([include_str!("mobs.rs"), include_str!("text.rs")]), Theme::dark());
+    p.scale = 1280.0 / 720.0;
+    // At 1920x1280, hotbar counts and names share the sparse 52px bold atlas.
+    p.measure("37", 64.0 * 0.34, Weight::Bold);
+    prewarm_targets(&mut p);
+    p.begin_frame();
+    for name in crate::mobs::KINDS.iter().map(|k| k.name).chain(content::BLOCKS.iter().map(|b| b.name)) {
+        p.measure(name.zh, TARGET_SIZE, Weight::Bold);
+        assert!(!p.fonts.has_pending(), "{} needs a second frame", name.zh);
+    }
+    // At higher DPI the smaller hint also moves into a sparse atlas.
+    p.dpi = 2.0;
+    p.measure("L2", HINT_SIZE, Weight::Regular);
+    prewarm_targets(&mut p);
+    p.begin_frame();
+    for hint in [text::MOUNT, text::HOLD_SELECT, text::JUMP, text::DISMOUNT] {
+        p.measure(hint.zh, HINT_SIZE, Weight::Regular);
+        assert!(!p.fonts.has_pending(), "{} needs a second frame", hint.zh);
+    }
 }
