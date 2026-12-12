@@ -2,17 +2,17 @@
 //! fighting, eating, and the survival meters.
 
 use crate::content::{self, b, it, ItemKind, Shape, ToolKind};
-use crate::game::{facing_dir, yaw_facing, Game, Toast};
+use crate::game::{facing_dir, yaw_facing, Game, Toast, PLAYER_HALF, PLAYER_HEIGHT, RIDE_HEIGHT};
 use crate::gen;
 use crate::input::{Button, Controls};
 use crate::inv::Stack;
 use crate::math::{v3, V3};
-use crate::mobs::{Event, Shot};
-use crate::player::{ray, ray_box, Hit};
+use crate::mobs::{Event, Kind, Shot};
+use crate::player::{ray, ray_box, Body, Hit};
 use crate::save::Mode;
 use crate::settings::Settings;
 use crate::text;
-use crate::world::{H, SEA};
+use crate::world::{H, SEA, W};
 
 /// What the player is looking at.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,6 +95,95 @@ impl Game {
         }
     }
 
+    /// Only mount within a short, clear step of a pony. In particular, looking
+    /// over a fence must not let the player pass through it.
+    pub(crate) fn mount(&mut self, i: usize) {
+        let pony = &self.ents.mobs[i];
+        let p = &mut self.player;
+        if pony.kind != Kind::Pony || pony.health <= 0.0 || p.pony.is_some() {
+            return;
+        }
+        let at = pony.body.pos;
+        let delta = at - p.body.pos;
+        if delta.len() > 3.0 || delta.y.abs() > 1.25 {
+            self.status = Some((text::CLOSER.get().into(), 1.5));
+            return;
+        }
+        let mut path = p.body.clone();
+        let steps = (delta.len() / 0.2).ceil().max(1.0) as i32;
+        for step in 1..=steps {
+            path.pos = p.body.pos + delta * (step as f32 / steps as f32);
+            path.pos.y = p.body.pos.y.max(at.y);
+            if path.stuck(&self.world) {
+                self.status = Some((text::NO_ROOM.get().into(), 1.5));
+                return;
+            }
+        }
+        let mut body = pony.body.clone();
+        body.height = RIDE_HEIGHT;
+        if body.stuck(&self.world) {
+            self.status = Some((text::NO_ROOM.get().into(), 1.5));
+            return;
+        }
+        let (x, _, z) = at.floor_i();
+        if let Some(slot) = self.world.cols.get_mut(&(x.div_euclid(W), z.div_euclid(W))) {
+            slot.dirty = true;
+        }
+        body.vel = V3::ZERO;
+        body.fall_from = at.y;
+        p.body = body;
+        p.ride(self.ents.mobs.swap_remove(i));
+    }
+
+    /// Try both sides and then the front and back. Never put the rider through
+    /// a wall, over a drop or in lava. On death the pony stays at the spot.
+    fn dismount(&mut self, death: bool) {
+        let p = &mut self.player;
+        if p.pony.is_none() {
+            return;
+        }
+        let at = p.body.pos;
+        let (sin, cos) = p.yaw.sin_cos();
+        let side = v3(cos, 0.0, sin);
+        let front = v3(sin, 0.0, -cos);
+        let mut body = Body::new(at, PLAYER_HALF, PLAYER_HEIGHT);
+        if !death {
+            let safe = [side, -side, -front, front].into_iter().any(|dir| {
+                body.pos = at + dir * 0.52;
+                if body.stuck(&self.world) {
+                    return false;
+                }
+                let dest = at + dir * 1.05;
+                body.pos = dest;
+                let (x, y, z) = dest.floor_i();
+                if !self.world.loaded(x, z) || body.stuck(&self.world) || self.world.get(x, y, z) == b::LAVA {
+                    return false;
+                }
+                body.pos.y -= 0.15;
+                let supported = body.stuck(&self.world) || self.world.get(x, y, z) == b::WATER;
+                body.pos = dest;
+                supported
+            });
+            if !safe {
+                // The rider can still get off in a one-block pit and dig out.
+                // Keep vertical speed and fall distance if there is no floor.
+                body.pos = at;
+                body.vel.y = p.body.vel.y;
+                body.fall_from = p.body.fall_from;
+            }
+        }
+        let mut pony = p.pony.take().unwrap();
+        pony.body = p.body.clone();
+        pony.body.height = Kind::Pony.def().height;
+        pony.body.vel = V3::ZERO;
+        pony.yaw = p.yaw;
+        pony.think = 3.0;
+        self.ents.mobs.push(pony);
+        p.body = body;
+        p.sprinting = false;
+        p.stick_full = 0.0;
+    }
+
     pub fn achieve(&mut self, i: usize) {
         if self.preview || self.player.milestones & (1 << i) != 0 {
             return;
@@ -138,6 +227,7 @@ impl Game {
     }
 
     fn die(&mut self) {
+        self.dismount(true);
         let p = &mut self.player;
         p.health = 0.0;
         p.dead = true;
@@ -265,6 +355,10 @@ impl Game {
         if c.pressed(Button::X) {
             return Some(Open::Inventory);
         }
+        if self.player.pony.is_some() && c.pressed(Button::B) {
+            self.dismount(false);
+        }
+        let riding = self.player.pony.is_some();
         // Look.
         let sens = s.sensitivity as f32 / 5.0;
         let (rx, ry) = c.right;
@@ -318,12 +412,12 @@ impl Game {
         if mag < 0.2 || my > 0.3 || p.hunger <= 6.0 && !creative {
             p.sprinting = false;
         }
-        p.sneaking = c.down(Button::B) && !p.flying;
+        p.sneaking = c.down(Button::B) && !p.flying && !riding;
         if p.sneaking {
             p.sprinting = false;
         }
         p.a_tap += dt;
-        if c.pressed(Button::A) {
+        if !riding && c.pressed(Button::A) {
             if creative && p.a_tap < 0.3 {
                 p.flying = !p.flying;
                 p.body.vel.y = 0.0;
@@ -335,7 +429,9 @@ impl Game {
         if !creative {
             p.flying = false;
         }
-        let speed = if p.flying {
+        let speed = if riding {
+            if p.sprinting { 10.0 } else { 7.5 }
+        } else if p.flying {
             if p.sprinting {
                 FLY * 1.6
             } else {
@@ -366,7 +462,7 @@ impl Game {
                 p.body.vel.y = (p.body.vel.y - 8.0 * dt).max(-2.0);
             }
             p.body.fall_from = p.body.pos.y;
-        } else if p.body.on_ladder {
+        } else if p.body.on_ladder && !riding {
             p.body.vel.y = if (mag > 0.3 && my < 0.0 && p.body.bumped) || c.down(Button::A) {
                 2.6
             } else if p.sneaking {
@@ -378,8 +474,10 @@ impl Game {
         } else {
             p.body.vel.y -= GRAVITY * dt;
             if c.down(Button::A) && p.body.on_ground {
-                p.body.vel.y = JUMP;
-                p.exhaustion += if p.sprinting { 0.2 } else { 0.05 };
+                p.body.vel.y = if riding { 9.8 } else { JUMP };
+                if !riding {
+                    p.exhaustion += if p.sprinting { 0.2 } else { 0.05 };
+                }
                 if p.sprinting {
                     p.body.vel = p.body.vel + fwd * 1.2;
                 }
@@ -394,7 +492,13 @@ impl Game {
         }
         let moved = v3(p.body.pos.x - before.x, 0.0, p.body.pos.z - before.z).len();
         p.step_dist += moved;
-        if p.sprinting {
+        if let Some(pony) = &mut p.pony {
+            pony.body.pos = p.body.pos;
+            pony.body.vel = p.body.vel;
+            pony.yaw = p.yaw;
+            pony.walk += moved * 0.45;
+            pony.hurt = (pony.hurt - dt).max(0.0);
+        } else if p.sprinting {
             p.exhaustion += moved * 0.1;
         }
         // Falls.
@@ -423,12 +527,27 @@ impl Game {
             p.body.pos.y = -30.0;
             self.hurt(4.0, None);
         }
-        // Mining and fighting.
-        let aim = self.aim();
         self.player.attack_cd -= dt;
         self.player.place_cd -= dt;
         self.player.eat_cd -= dt;
         self.player.swing = (self.player.swing - dt * 4.0).max(0.0);
+        if self.player.dead {
+            return None;
+        }
+        if riding {
+            self.pick_up();
+            self.meters(dt);
+            return None;
+        }
+        let aim = self.aim();
+        if let Aim::Mob(i, _) = aim {
+            if c.use_pressed() && self.ents.mobs[i].kind == Kind::Pony {
+                self.mount(i);
+                self.meters(dt);
+                return None;
+            }
+        }
+        // Mining and fighting.
         if c.mine() {
             match aim {
                 Aim::Mob(i, _) => {
@@ -701,7 +820,7 @@ impl Game {
                 return None;
             }
             let m = &mut self.ents.mobs[i];
-            if held.id == it::WHEAT && !m.kind.hostile() && m.age >= 0.0 && m.love <= 0.0 {
+            if held.id == it::WHEAT && m.kind.likes_wheat() && m.age >= 0.0 && m.love <= 0.0 {
                 m.love = 30.0;
                 let at = m.center() + v3(0.0, 0.5, 0.0);
                 self.ents.burst(at, None, 0xF06070, 5, &mut self.rng);

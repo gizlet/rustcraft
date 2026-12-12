@@ -196,6 +196,23 @@ fn synth(s: S, rng: &mut Rng) -> Vec<f32> {
                     }
                     v
                 }
+                6..=8 => {
+                    // A rising mew, a short yap, and a wavering whinny.
+                    let seconds = [0.48, 0.19, 0.76][k as usize - 6];
+                    let mut phase = 0.0;
+                    (0..n(seconds)).map(|i| {
+                        let t = i as f32 / RATE as f32;
+                        let u = t / seconds;
+                        let pitch = match k {
+                            6 => 455.0 + 230.0 * (u * 4.0).sin(),
+                            7 => 405.0 - u * 235.0,
+                            _ => 390.0 - 180.0 * u + 42.0 * (t * TAU * 12.0).sin(),
+                        };
+                        phase += pitch * TAU / RATE as f32;
+                        let env = (u * 14.0).min(1.0) * (1.0 - u);
+                        (phase.sin() + 0.35 * (phase * 2.0).sin() + 0.16 * (phase * 3.0).sin()) * env * 0.25
+                    }).collect()
+                }
                 _ => {
                     let mut v = noise_burst(n(0.8), 0.1, 0.8, rng);
                     for (i, x) in v.iter_mut().enumerate() {
@@ -362,7 +379,7 @@ impl Audio {
         for m in 0..9 {
             all.extend([S::Dig(m), S::Break(m), S::Place(m), S::Step(m)]);
         }
-        for k in 0..6 {
+        for k in 0..crate::mobs::KINDS.len() as u8 {
             all.push(S::Mob(k));
         }
         for s in all {

@@ -27,6 +27,8 @@ Every key and button goes through [gizlet-device-input](https://github.com/gizle
 
 Aim at a nearby block or creature to see its name. Hold **Select** (default keyboard **O**) to see what it does and which tool to use. Move your aim to inspect another target, then release to dismiss. This works even with **Settings → Show target names** turned off.
 
+Cats and dogs roam the grasslands and woods. To ride a pony, get close, aim at it and press **L2** (Z). Steer as usual, jump with **A** (Space) and dismount on level ground with **B** (J). Saving while riding keeps you on the same pony when you return.
+
 ## Building
 
 | Command | What it does |

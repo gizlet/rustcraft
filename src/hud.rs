@@ -5,6 +5,7 @@
 use crate::art::{self, Tile};
 use crate::content::{self, it, Shape, ToolKind};
 use crate::game::Game;
+use crate::input::{Button, Controls};
 use crate::inv::Stack;
 use crate::play::Aim;
 use crate::settings::Settings;
@@ -238,7 +239,7 @@ fn inspect(p: &mut Painter, icons: &Icons, game: &Game, aim: Aim) {
 }
 
 /// The in-game overlay.
-pub fn hud(p: &mut Painter, icons: &Icons, game: &Game, aim: Aim, fps: f32, frame_ms: f32, settings: &Settings) {
+pub fn hud(p: &mut Painter, icons: &Icons, game: &Game, aim: Aim, fps: f32, frame_ms: f32, settings: &Settings, ctl: &Controls) {
     let Some(renderer) = &game.renderer else { return };
     let atlas = renderer.atlas;
     let pl = &game.player;
@@ -267,10 +268,21 @@ pub fn hud(p: &mut Painter, icons: &Icons, game: &Game, aim: Aim, fps: f32, fram
     let inspecting = game.inspecting();
     if inspecting {
         inspect(p, icons, game, aim);
+    } else if pl.pony.is_some() {
+        let jump = text::JUMP.get();
+        let off = text::DISMOUNT.get();
+        let width = 96.0 + p.measure(jump, 18.0, Weight::Regular) + p.measure(off, 18.0, Weight::Regular);
+        let mut x = cx - width / 2.0;
+        p.rect(x - 12.0, 22.0, width + 24.0, 44.0, 10.0, rgba(0x14121C, 205));
+        x += key(p, ctl.label(Button::A), x, 44.0) + 8.0;
+        x += p.text_mid(jump, x, 44.0, 18.0, Weight::Regular, INK) + 24.0;
+        x += key(p, ctl.label(Button::B), x, 44.0) + 8.0;
+        p.text_mid(off, x, 44.0, 18.0, Weight::Regular, INK);
     } else if settings.target_names {
         if let Some(name) = aim.name(game) {
             let label = name.get();
-            let hint = text::HOLD_SELECT.get();
+            let pony = matches!(aim, Aim::Mob(i, _) if game.ents.mobs[i].kind == crate::mobs::Kind::Pony);
+            let hint = if pony { text::MOUNT } else { text::HOLD_SELECT }.get();
             let show_hint = !settings.perf && game.toasts.is_empty();
             let extra = if show_hint { p.measure(hint, 18.0, Weight::Regular) + 18.0 } else { 0.0 };
             let width = p.measure(label, 24.0, Weight::Bold) + 36.0 + extra;

@@ -346,6 +346,159 @@ fn reopen(g: Game) -> Game {
     g
 }
 
+/// Flat, elevated meadow with room to cross a column boundary.
+fn meadow(name: &str) -> (Game, Pad) {
+    let mut g = world(name, Mode::Survival);
+    g.ents.mobs.clear();
+    let (x, _, z) = g.info.spawn;
+    let z = (z + 8).div_euclid(16) * 16 + 5;
+    for xx in x - 4..=x + 4 {
+        for zz in z - 24..=z + 3 {
+            assert!(g.world.set(xx, 114, zz, b::GRASS, 0));
+        }
+    }
+    g.player.body.pos = v3(x as f32 + 0.5, 115.0, z as f32 + 0.5);
+    g.player.body.fall_from = 115.0;
+    g.player.pitch = -0.32;
+    let mut pad = Pad::new();
+    run(&mut g, &mut pad, &[], 2);
+    (g, pad)
+}
+
+#[test]
+fn meadow_animals_keep_their_kinds_without_wheat_or_drops() {
+    let (mut g, mut pad) = meadow("meadow");
+    let at = g.player.body.pos;
+    g.player.inv.slots[0] = Stack::of(it::WHEAT, 3);
+    for (i, kind) in [Kind::Cat, Kind::Dog, Kind::Pony].into_iter().enumerate() {
+        assert_eq!(Kind::from(6 + i as u8), Some(kind));
+        let index = g.ents.mobs.len();
+        let m = g.ents.spawn(kind, at + v3(0.0, 0.0, -3.0), &mut g.rng);
+        m.think = 5.0;
+        assert!(m.drops(&mut g.rng).is_empty());
+        run(&mut g, &mut pad, &[], 20);
+        assert_eq!(g.ents.mobs[index].body.pos.z, at.z - 3.0);
+        if kind != Kind::Pony {
+            g.player.pitch = -0.4;
+            run(&mut g, &mut pad, &[Button::L2], 1);
+            assert_eq!(g.ents.mobs[index].love, 0.0);
+            assert_eq!(g.player.held().n, 3);
+        }
+        g.ents.mobs[index].body.pos.x += 2.0;
+    }
+    g.mark_all_things();
+    g.save(true).unwrap();
+    let g = reopen(g);
+    for kind in [Kind::Cat, Kind::Dog, Kind::Pony] {
+        assert!(g.ents.mobs.iter().any(|m| m.kind == kind && m.body.pos.y > 110.0));
+    }
+}
+
+#[test]
+fn ride_jump_save_across_columns_and_dismount_once() {
+    let (mut g, mut pad) = meadow("ride");
+    let at = g.player.body.pos;
+    let pos = at + v3(0.0, 0.0, -2.0);
+    g.ents.spawn(Kind::Pony, pos, &mut g.rng).health = 13.0;
+    g.mark_all_things();
+    g.save(true).unwrap();
+    run(&mut g, &mut pad, &[Button::L2], 1);
+    assert!(g.player.pony.is_some());
+    let pony = g.player.pony.as_ref().unwrap();
+    assert!(!g.ents.mobs.iter().any(|m| m.id == pony.id));
+    assert!(g.player.eye().y > pos.y + 2.0);
+    run(&mut g, &mut pad, &[Button::Up, Button::A], 15);
+    assert!(g.player.body.pos.y > pos.y + 1.0);
+    run(&mut g, &mut pad, &[Button::Up], 120);
+    let dest = g.player.body.pos;
+    assert!(pos.z - dest.z > 14.0);
+    assert_ne!((pos.z.floor() as i32).div_euclid(16), (dest.z.floor() as i32).div_euclid(16));
+    g.mark_all_things();
+    g.save(true).unwrap();
+    let mut g = reopen(g);
+    assert_eq!(g.player.pony.as_ref().unwrap().health, 13.0);
+    assert!((g.player.body.pos - dest).len() < 0.01);
+    assert!(!g.ents.mobs.iter().any(|m| m.kind == Kind::Pony && m.body.pos.y > 110.0));
+    run(&mut g, &mut pad, &[Button::B], 1);
+    assert!(g.player.pony.is_none());
+    assert!(!g.player.body.stuck(&g.world));
+    assert_eq!(g.player.body.height, crate::game::PLAYER_HEIGHT);
+    assert!((g.player.body.pos - dest).len() > 0.8);
+    g.mark_all_things();
+    g.save(true).unwrap();
+    let g = reopen(g);
+    assert!(g.player.pony.is_none());
+    assert_eq!(g.ents.mobs.iter().filter(|m| m.kind == Kind::Pony && m.body.pos.y > 110.0).count(), 1);
+}
+
+#[test]
+fn pony_needs_clearance_and_stays_behind_on_death() {
+    let (mut g, mut pad) = meadow("pony-room");
+    let at = g.player.body.pos + v3(0.0, 0.0, -2.0);
+    let index = g.ents.mobs.len();
+    let pony_id = g.ents.spawn(Kind::Pony, at, &mut g.rng).id;
+    let (x, y, z) = at.floor_i();
+    g.world.set(x, y + 2, z, b::STONE, 0);
+    g.mount(index);
+    assert!(g.player.pony.is_none());
+    g.world.set(x, y + 2, z, b::AIR, 0);
+    g.world.set(x, y, z + 1, b::FENCE, 0);
+    g.mount(index);
+    assert!(g.player.pony.is_none());
+    g.world.set(x, y, z + 1, b::AIR, 0);
+    g.mount(index);
+    g.world.set(x, y + 2, z - 2, b::STONE, 0);
+    run(&mut g, &mut pad, &[Button::Up], 45);
+    assert!(g.player.body.pos.z > at.z - 1.1);
+    assert!(!g.player.body.stuck(&g.world));
+    g.hurt(100.0, None);
+    assert!(g.player.dead && g.player.pony.is_none());
+    assert_eq!(g.ents.mobs.iter().filter(|m| m.kind == Kind::Pony && m.id == pony_id).count(), 1);
+    g.respawn();
+    assert!(g.player.pony.is_none());
+}
+
+#[test]
+fn riding_prevents_creative_flight_and_finds_the_free_side() {
+    let (mut g, mut pad) = meadow("pony-creative");
+    g.info.mode = Mode::Creative;
+    g.player.flying = true;
+    let pos = g.player.body.pos + v3(0.0, 0.0, -2.0);
+    g.ents.spawn(Kind::Pony, pos, &mut g.rng);
+    run(&mut g, &mut pad, &[Button::L2], 1);
+    assert!(g.player.pony.is_some());
+    run(&mut g, &mut pad, &[Button::A], 1);
+    run(&mut g, &mut pad, &[], 2);
+    run(&mut g, &mut pad, &[Button::A], 1);
+    run(&mut g, &mut pad, &[], 60);
+    assert!(!g.player.flying && g.player.body.on_ground);
+    let (x, y, z) = pos.floor_i();
+    g.world.set(x + 1, y, z, b::STONE, 0);
+    run(&mut g, &mut pad, &[Button::B], 1);
+    assert!(g.player.pony.is_none());
+    assert!(g.player.body.pos.x < pos.x - 0.8);
+    assert!(!g.player.body.stuck(&g.world));
+}
+
+#[test]
+fn rider_can_get_off_in_a_pit_without_crossing_a_wall() {
+    let (mut g, mut pad) = meadow("pony-pit");
+    let pos = g.player.body.pos + v3(0.0, 0.0, -2.0);
+    g.ents.spawn(Kind::Pony, pos, &mut g.rng);
+    run(&mut g, &mut pad, &[Button::L2], 1);
+    assert!(g.player.pony.is_some());
+    let (x, y, z) = pos.floor_i();
+    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+        for h in 0..3 {
+            g.world.set(x + dx, y + h, z + dz, b::STONE, 0);
+        }
+    }
+    run(&mut g, &mut pad, &[Button::B], 1);
+    assert!(g.player.pony.is_none());
+    assert!(!g.player.body.stuck(&g.world));
+    assert!((g.player.body.pos - pos).len() < 0.05);
+}
+
 #[test]
 fn a_picked_up_stack_stays_picked_up_after_saving() {
     let mut g = world("pickup", Mode::Survival);

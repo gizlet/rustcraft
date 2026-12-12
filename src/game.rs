@@ -6,7 +6,7 @@ use crate::gen::{self, Biome};
 use crate::inv::{Inv, Stack};
 use crate::jobs::{Done, Job, Pool};
 use crate::math::{hash, v3, Rng, V3};
-use crate::mobs::{Entities, Event, Kind};
+use crate::mobs::{Entities, Event, Kind, Mob};
 use crate::player::Body;
 use crate::render::{Env, Renderer};
 use crate::save::{self, BlockEntity, ColumnExtra, Data, Furnace, ItemSave, Mode, MobSave, WorldInfo, Writer};
@@ -19,8 +19,16 @@ pub const DAY: f64 = 1200.0;
 /// Simulation steps per second.
 pub const TPS: f32 = 20.0;
 
+/// Vertical offset of the seated rider above the pony's feet.
+pub const RIDE_LIFT: f32 = 0.52;
+pub const PLAYER_HALF: f32 = 0.3;
+pub const PLAYER_HEIGHT: f32 = 1.8;
+pub const RIDE_HEIGHT: f32 = 2.5;
+
 pub struct Player {
+    /// When riding, this body covers both player and pony, based at the hooves.
     pub body: Body,
+    pub pony: Option<Mob>,
     pub yaw: f32,
     pub pitch: f32,
     pub health: f32,
@@ -64,7 +72,8 @@ pub struct Player {
 impl Player {
     pub fn new(pos: V3) -> Player {
         Player {
-            body: Body::new(pos, 0.3, 1.8),
+            body: Body::new(pos, PLAYER_HALF, PLAYER_HEIGHT),
+            pony: None,
             yaw: 0.0,
             pitch: -0.15,
             health: 20.0,
@@ -105,8 +114,27 @@ impl Player {
         }
     }
 
+    /// The pony leaves the column's free-roaming animals while being ridden.
+    /// One body moves both, so a wall or low ceiling stops both together.
+    pub fn ride(&mut self, mut pony: Mob) {
+        self.body.half = pony.body.half;
+        self.body.height = RIDE_HEIGHT;
+        self.flying = false;
+        self.sneaking = false;
+        self.sprinting = false;
+        self.breaking = None;
+        self.bow = 0.0;
+        self.drop_hold = 0.0;
+        self.a_tap = 1.0;
+        pony.target = None;
+        pony.flee = 0.0;
+        pony.yaw = self.yaw;
+        self.pony = Some(pony);
+    }
+
     pub fn eye(&self) -> V3 {
-        self.body.pos + v3(0.0, if self.sneaking && !self.flying { 1.45 } else { 1.62 }, 0.0)
+        let height = if self.pony.is_some() { 1.62 + RIDE_LIFT } else if self.sneaking && !self.flying { 1.45 } else { 1.62 };
+        self.body.pos + v3(0.0, height, 0.0)
     }
 
     pub fn forward(&self) -> V3 {
@@ -124,6 +152,9 @@ impl Player {
             p.x, p.y, p.z, self.yaw, self.pitch, self.health, self.hunger, self.exhaustion, self.oxygen, self.sel,
             self.flying as u8, self.third_person as u8, self.milestones, self.biomes, self.kills, self.crystal_tools, self.nights
         );
+        if let Some(pony) = &self.pony {
+            s.push_str(&format!("pony {} {}\n", pony.health, pony.flags));
+        }
         if let Some((x, y, z)) = self.bed {
             s.push_str(&format!("bed {x} {y} {z}\n"));
         }
@@ -148,6 +179,7 @@ impl Player {
     }
 
     pub fn parse(&mut self, text: &str) {
+        let mut saved_pony = None;
         for line in text.lines() {
             let mut w = line.split(' ');
             let k = w.next().unwrap_or("");
@@ -172,6 +204,7 @@ impl Player {
                 "crystal_tools" => self.crystal_tools = n(0) as u8,
                 "nights" => self.nights = n(0) as u32,
                 "dead" => self.dead = n(0) != 0.0,
+                "pony" if nums.len() == 2 && n(0) > 0.0 => saved_pony = Some((n(0) as f32, n(1) as u8)),
                 "bed" if nums.len() == 3 => self.bed = Some((n(0) as i32, n(1) as i32, n(2) as i32)),
                 "cursor" if nums.len() == 3 => {
                     let st = Stack { id: n(0) as u16, n: n(1) as u8, dmg: n(2) as u16 };
@@ -197,6 +230,12 @@ impl Player {
         // Saved on the death screen: it shows again, and respawning starts over.
         if self.dead {
             self.health = 0.0;
+        } else if let Some((health, flags)) = saved_pony {
+            let mut pony = Mob::new(0, Kind::Pony, self.body.pos, &mut Rng::new(0));
+            pony.health = health.min(Kind::Pony.def().health);
+            pony.flags = flags;
+            self.ride(pony);
+            self.body.fall_from = self.body.pos.y;
         }
         // Saved while the inventory screen was open: back into the inventory.
         if !self.cursor.is_empty() {
@@ -575,7 +614,13 @@ impl Game {
             self.take_extra(cx, cz, extra);
         }
         if !from_disk && !self.preview {
+            let before = self.ents.mobs.len();
             self.populate(cx, cz);
+            if self.ents.mobs.len() > before {
+                // Remember an emptied pasture too, even if the animals cross a
+                // column boundary before the first autosave.
+                self.world.cols.get_mut(&(cx, cz)).unwrap().things = true;
+            }
         }
         for dx in -1..=1 {
             for dz in -1..=1 {
@@ -718,18 +763,45 @@ impl Game {
     /// Animals for a freshly generated column.
     fn populate(&mut self, cx: i32, cz: i32) {
         let mut rng = Rng::new(hash(self.info.seed ^ 0xA11A, ((cx as u32 as u64) << 32) | cz as u32 as u64));
+        // Look for a clearing just ahead of the initial spawn. Like any other
+        // herd, it is generated only once, never on top of a saved column.
+        let (sx, sy, sz) = self.info.spawn;
+        if (cx, cz) == (sx.div_euclid(W), (sz - 7).div_euclid(W)) {
+            let mut spots = Vec::new();
+            for kind in [Kind::Pony, Kind::Cat, Kind::Dog] {
+                for _ in 0..48 {
+                    let x = cx * W + rng.below(W as u32) as i32;
+                    let z = cz * W + rng.below(W as u32) as i32;
+                    if !(4..=12).contains(&(sz - z)) || (x - sx).abs() > 8 {
+                        continue;
+                    }
+                    let Some(y) = self.world.ground(x, z) else { continue };
+                    let at = v3(x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5);
+                    if self.world.get(x, y, z) == b::GRASS && (y + 1 - sy).abs() <= 3
+                        && spots.iter().all(|&other: &V3| (other - at).len() >= 2.0)
+                    {
+                        self.ents.spawn(kind, at, &mut rng);
+                        spots.push(at);
+                        break;
+                    }
+                }
+            }
+            return;
+        }
         if !rng.chance(0.12) {
             return;
         }
         let biome = gen::biome(self.info.seed, cx * W + 8, cz * W + 8);
-        let kind = match biome {
-            Biome::Plains => [Kind::Puffbird, Kind::Hornox, Kind::Fluffle][rng.below(3) as usize],
-            Biome::Forest => Kind::Puffbird,
-            Biome::Taiga => Kind::Hornox,
-            Biome::Snowfield => [Kind::Hornox, Kind::Fluffle][rng.below(2) as usize],
+        use Kind::*;
+        let animals: &[Kind] = match biome {
+            Biome::Plains => &[Puffbird, Hornox, Fluffle, Cat, Dog, Pony, Pony],
+            Biome::Forest => &[Puffbird, Cat, Dog],
+            Biome::Taiga => &[Hornox, Dog],
+            Biome::Snowfield => &[Hornox, Fluffle],
             _ => return,
         };
-        let n = 2 + rng.below(3);
+        let kind = animals[rng.below(animals.len() as u32) as usize];
+        let n = if kind.likes_wheat() { 2 + rng.below(3) } else { 1 + rng.below(2) };
         for _ in 0..n {
             let (x, z) = (cx * W + rng.below(16) as i32, cz * W + rng.below(16) as i32);
             let Some(slot) = self.world.cols.get(&(cx, cz)) else { return };
@@ -1254,7 +1326,9 @@ impl Game {
             let (x, z) = ((p.x + a.cos() * r).floor() as i32, (p.z + a.sin() * r).floor() as i32);
             if let Some(g) = self.world.ground(x, z) {
                 if self.world.get(x, g, z) == b::GRASS && crate::mobs::standable(&self.world, x, g + 1, z) {
-                    let kind = [Kind::Puffbird, Kind::Hornox, Kind::Fluffle][self.rng.below(3) as usize];
+                    use Kind::*;
+                    let animals = [Puffbird, Hornox, Fluffle, Cat, Dog, Pony];
+                    let kind = animals[self.rng.below(animals.len() as u32) as usize];
                     for k in 0..2 {
                         self.ents.spawn(kind, v3(x as f32 + 0.5 + k as f32 * 0.8, g as f32 + 1.0, z as f32 + 0.5), &mut self.rng);
                     }

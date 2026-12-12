@@ -3,7 +3,7 @@
 
 use crate::art::Tile;
 use crate::content::{self, ItemKind, Shape};
-use crate::game::Game;
+use crate::game::{Game, RIDE_LIFT};
 use crate::math::{hash, v3, M4, V3};
 use crate::mobs::{light_at, rgba};
 use crate::play::Aim;
@@ -154,8 +154,10 @@ fn body(game: &Game, out: &mut Vec<BoxDraw>) {
     let p = &game.player;
     let look = LOOKS[(game.info.look as usize).min(5)];
     let light = light_at(&game.world, p.body.pos + v3(0.0, 1.0, 0.0));
-    let base = M4::translate(p.body.pos).mul(&M4::rot_y(-p.yaw));
-    let swing = (p.step_dist * 2.4).sin() * 0.6 * (p.body.vel.x.hypot(p.body.vel.z) / 4.3).min(1.0);
+    let riding = p.pony.is_some();
+    let lift = if riding { RIDE_LIFT } else { 0.0 };
+    let base = M4::translate(p.body.pos + v3(0.0, lift, 0.0)).mul(&M4::rot_y(-p.yaw));
+    let swing = if riding { 0.0 } else { (p.step_dist * 2.4).sin() * 0.6 * (p.body.vel.x.hypot(p.body.vel.z) / 4.3).min(1.0) };
     let armor = |slot: usize, fallback: u32| -> u32 {
         let s = p.inv.armor[slot];
         if s.is_empty() {
@@ -173,10 +175,18 @@ fn body(game: &Game, out: &mut Vec<BoxDraw>) {
         out.push(BoxDraw { model: m, color: rgba(color, 1.0), light, tile: None });
     };
     let sneak = if p.sneaking { 0.15 } else { 0.0 };
-    part(v3(-0.12, 0.38, 0.0), v3(0.24, 0.76, 0.24), armor(2, look[2]), swing);
-    part(v3(0.12, 0.38, 0.0), v3(0.24, 0.76, 0.24), armor(2, look[2]), -swing);
-    part(v3(-0.12, 0.06, 0.0), v3(0.25, 0.12, 0.25), armor(3, 0x3A2A1E), swing);
-    part(v3(0.12, 0.06, 0.0), v3(0.25, 0.12, 0.25), armor(3, 0x3A2A1E), -swing);
+    if riding {
+        for side in [-1.0, 1.0] {
+            part(v3(side * 0.28, 0.79, -0.05), v3(0.36, 0.19, 0.25), armor(2, look[2]), 0.0);
+            part(v3(side * 0.46, 0.56, -0.08), v3(0.19, 0.54, 0.22), armor(2, look[2]), 0.0);
+            part(v3(side * 0.46, 0.3, -0.11), v3(0.21, 0.16, 0.3), armor(3, 0x3A2A1E), 0.0);
+        }
+    } else {
+        part(v3(-0.12, 0.38, 0.0), v3(0.24, 0.76, 0.24), armor(2, look[2]), swing);
+        part(v3(0.12, 0.38, 0.0), v3(0.24, 0.76, 0.24), armor(2, look[2]), -swing);
+        part(v3(-0.12, 0.06, 0.0), v3(0.25, 0.12, 0.25), armor(3, 0x3A2A1E), swing);
+        part(v3(0.12, 0.06, 0.0), v3(0.25, 0.12, 0.25), armor(3, 0x3A2A1E), -swing);
+    }
     part(v3(0.0, 1.13 - sneak, 0.0), v3(0.5, 0.74, 0.26), armor(1, look[1]), 0.0);
     part(v3(-0.37, 1.12 - sneak, 0.0), v3(0.22, 0.72, 0.22), look[0], -swing - p.swing * 1.2);
     part(v3(0.37, 1.12 - sneak, 0.0), v3(0.22, 0.72, 0.22), look[0], swing);
@@ -235,6 +245,9 @@ pub fn draw(game: &mut Game, s: &Settings, time: f32, w: f32, h: f32) -> Aim {
         }
         m.draw(light_at(world, m.center()), &mut boxes);
     }
+    if let Some(pony) = &game.player.pony {
+        pony.draw(light_at(world, pony.center()), &mut boxes);
+    }
     game.ents.draw_small(world, &mut boxes);
     let mut aim = Aim::Nothing;
     if !game.preview && !game.player.dead {
@@ -276,7 +289,7 @@ pub fn draw(game: &mut Game, s: &Settings, time: f32, w: f32, h: f32) -> Aim {
     if let Some(r) = &mut game.renderer {
         r.draw_boxes(&view, &env, &boxes, false);
     }
-    if !game.player.third_person && !game.preview && !game.player.dead {
+    if !game.player.third_person && !game.preview && !game.player.dead && game.player.pony.is_none() {
         let mut hand_boxes = Vec::new();
         hand(game, &view, &mut hand_boxes);
         if let Some(r) = &mut game.renderer {

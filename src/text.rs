@@ -143,6 +143,11 @@ pub const SOUND: Text = t("音效音量", "Sound volume");
 pub const LANGUAGE: Text = t("语言", "Language");
 pub const LANG_NAME: Text = t("简体中文", "English");
 pub const TARGET_NAMES: Text = t("准星名称提示", "Show target names");
+pub const MOUNT: Text = t("L2 骑马", "L2 Ride");
+pub const CLOSER: Text = t("再靠近小马一点", "Move closer to the pony");
+pub const NO_ROOM: Text = t("这里太挤，换个空旷的地方上马", "Find more room to mount");
+pub const DISMOUNT: Text = t("下马", "Dismount");
+pub const JUMP: Text = t("跳跃", "Jump");
 pub const HOLD_SELECT: Text = t("长按 Select 查看", "Hold Select for info");
 pub const AIM_CLOSER: Text = t("请对准近处的方块或生物", "Aim at a nearby block or creature");
 pub const PERMANENT: Text = t("无法挖掘", "Unbreakable");
@@ -229,5 +234,8 @@ pub fn creature_use(kind: crate::mobs::Kind) -> Text {
         Mossling => t("常在夜间出没，阳光下会燃烧。", "Comes out at night and burns in sunlight."),
         Shardmite => t("出没在深洞中，掉落的晶屑可合成晶石。", "Lives in deep caves. Its shards can be crafted into crystals."),
         Wisp => t("夜里在空中游荡，掉落的萤粉可以合成萤灯。", "Floats at night. Use its glowdust to craft glow lamps."),
+        Cat => t("竖着尾巴的小猫，常在草原和森林里散步。", "Look for its upright tail in the woods and grasslands."),
+        Dog => t("垂着耳朵的小狗，喜欢在草地和林间跑动。", "A floppy-eared pup that roams woods and meadows."),
+        Pony => t("靠近后按 L2 骑上小马，移动和跳跃的按键不变。", "Move close and press L2 to ride. Move and jump as usual."),
     }
 }
