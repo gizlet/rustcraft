@@ -6,7 +6,8 @@ use crate::art::{self, Tile};
 use crate::content::{self, it, Shape};
 use crate::game::Game;
 use crate::inv::Stack;
-use crate::render::Stats;
+use crate::play::Aim;
+use crate::settings::Settings;
 use crate::text;
 use raylib_sys as ffi;
 use rayui::paint::Painter;
@@ -173,8 +174,9 @@ pub fn panel(p: &mut Painter, x: f32, y: f32, w: f32, h: f32) {
 }
 
 /// The in-game overlay.
-pub fn hud(p: &mut Painter, icons: &Icons, game: &Game, stats: &Stats, fps: f32, frame_ms: f32, perf: bool) {
-    let Some(atlas) = game.renderer.as_ref().map(|r| r.atlas) else { return };
+pub fn hud(p: &mut Painter, icons: &Icons, game: &Game, aim: Aim, fps: f32, frame_ms: f32, settings: &Settings) {
+    let Some(renderer) = &game.renderer else { return };
+    let atlas = renderer.atlas;
     let pl = &game.player;
     let (w, h) = (p.w, p.h);
     // Hurt flash and water tint.
@@ -197,6 +199,15 @@ pub fn hud(p: &mut Painter, icons: &Icons, game: &Game, stats: &Stats, fps: f32,
     let (cx, cy) = (w / 2.0, h / 2.0);
     p.rect(cx - 12.0, cy - 2.0, 24.0, 4.0, 1.0, rgba(0xFFFFFF, 220));
     p.rect(cx - 2.0, cy - 12.0, 4.0, 24.0, 1.0, rgba(0xFFFFFF, 220));
+    // Leave the crosshair clear and keep the target separate from the held item.
+    if settings.target_names {
+        if let Some(name) = aim.name(game) {
+            let label = name.get();
+            let width = p.measure(label, 24.0, Weight::Bold) + 36.0;
+            p.rect(cx - width / 2.0, 22.0, width, 44.0, 10.0, rgba(0x14121C, 205));
+            p.text_center(label, cx, 44.0, 24.0, Weight::Bold, INK);
+        }
+    }
     // Hotbar.
     let size = 64.0;
     let gap = 6.0;
@@ -282,7 +293,8 @@ pub fn hud(p: &mut Painter, icons: &Icons, game: &Game, stats: &Stats, fps: f32,
         let msg = p.fit(&text::fill(text::READ_FAILED.get(), &[e]), w - 40.0, 18.0, Weight::Bold);
         p.text_mid(&msg, 20.0, h - 146.0, 18.0, Weight::Bold, BAD);
     }
-    if perf {
+    if settings.perf {
+        let stats = &renderer.stats;
         let pos = pl.body.pos;
         let lines = [
             format!("{fps:.0} FPS  {frame_ms:.1} ms"),

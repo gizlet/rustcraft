@@ -25,6 +25,8 @@ Install it from the Gizlet Store or choose [Play online](https://gizlet.io/play/
 
 Every key and button goes through [gizlet-device-input](https://github.com/gizlet/device-input), so the player's mapping in the Launchers applies; the keyboard column is its defaults. The game does not use the mouse.
 
+Aim at a block or creature within reach to see its name at the top of the screen. To hide the label, turn off **Settings → Show target names**.
+
 ## Building
 
 | Command | What it does |

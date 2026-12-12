@@ -280,6 +280,7 @@ fn draw_frame(app: &mut App, target: &mut Option<(ffi::RenderTexture2D, i32, i32
     let (sw, sh) = unsafe { (ffi::GetScreenWidth(), ffi::GetScreenHeight()) };
     let time = app.time;
     let settings = app.settings.clone();
+    let mut aim = play::Aim::Nothing;
     // Offscreen 3D first, before the frame begins (one clean pass on Panfrost).
     let offscreen = scale < 0.999;
     if offscreen {
@@ -300,7 +301,7 @@ fn draw_frame(app: &mut App, target: &mut Option<(ffi::RenderTexture2D, i32, i32
             if let Some(r) = &mut g.renderer {
                 r.upload(g.player.eye(), 2);
             }
-            view::draw(g, &settings, time, tw as f32, th as f32);
+            aim = view::draw(g, &settings, time, tw as f32, th as f32);
             unsafe { ffi::EndTextureMode() };
         }
     } else if let Some(g) = app.world_on_screen() {
@@ -334,10 +335,10 @@ fn draw_frame(app: &mut App, target: &mut Option<(ffi::RenderTexture2D, i32, i32
                 }
             }
         } else if let Some(g) = app.world_on_screen() {
-            view::draw(g, &settings, time, sw as f32, sh as f32);
+            aim = view::draw(g, &settings, time, sw as f32, sh as f32);
         }
     }
-    app.draw_ui();
+    app.draw_ui(aim);
     // A capture reads this frame before it is swapped away.
     if let Some(path) = shot {
         unsafe {

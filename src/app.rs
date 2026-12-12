@@ -10,7 +10,7 @@ use crate::input::{Button, Controls};
 use crate::invui::{self, InvUi};
 use crate::math::{hash, v3};
 use crate::mobs::Event;
-use crate::play::Open;
+use crate::play::{Aim, Open};
 use crate::save::{self, Mode, WorldInfo};
 use crate::settings::{Settings, HANDHELD};
 use crate::text::{self, fill, Text};
@@ -54,6 +54,7 @@ pub struct NewWorld {
     pub sel: usize,
 }
 
+const SETTINGS_ROWS: usize = 11;
 const KEYS: [&str; 5] = ["ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ-_.'", "0123456789", "abcdefghij"];
 const KEYS2: [&str; 2] = ["klmnopqrst", "uvwxyz !?&"];
 
@@ -704,7 +705,7 @@ impl App {
                 }
             }
             Overlay::Settings { sel } => {
-                let n = 10;
+                let n = SETTINGS_ROWS;
                 if c.nav(Button::Up) {
                     *sel = (*sel + n - 1) % n;
                 }
@@ -730,6 +731,7 @@ impl App {
                             let now = s.english.unwrap_or_else(text::system_english);
                             s.english = Some(!now);
                         }
+                        9 => s.target_names = !s.target_names,
                         _ => s.perf = !s.perf,
                     }
                     action = Some("apply");
@@ -932,7 +934,7 @@ impl App {
 
     // -------------------------------------------------------------- drawing
 
-    pub fn draw_ui(&mut self) {
+    pub fn draw_ui(&mut self, aim: Aim) {
         let menus = matches!(self.screen, Screen::Title | Screen::Worlds | Screen::NewWorld);
         if menus {
             let p = &mut self.painter;
@@ -951,11 +953,9 @@ impl App {
             Screen::Playing if self.hide_hud => {}
             Screen::Playing => {
                 if let Some(g) = &self.game {
-                    let stats = g.renderer.as_ref().map(|r| r.stats).unwrap_or_default();
-                    let perf = self.settings.perf;
                     // Under a menu or the inventory the HUD would show through: leave it out.
                     if self.overlays.is_empty() {
-                        hud::hud(&mut self.painter, &self.icons, g, &stats, self.fps, self.frame_ms, perf);
+                        hud::hud(&mut self.painter, &self.icons, g, aim, self.fps, self.frame_ms, &self.settings);
                     }
                 }
             }
@@ -1168,7 +1168,7 @@ impl App {
                 hud::panel(&mut self.painter, x, 30.0, pw, h - 110.0);
                 let s = &self.settings;
                 let on_off = |v: bool| if v { text::ON.get() } else { text::OFF.get() };
-                let rows: [(Text, String); 10] = [
+                let rows: [(Text, String); SETTINGS_ROWS] = [
                     (text::VIEW_DISTANCE, fill(text::CHUNKS.get(), &[&s.view_distance()])),
                     (text::FOV, format!("{}°", s.fov)),
                     (text::SENSITIVITY, s.sensitivity.to_string()),
@@ -1178,11 +1178,12 @@ impl App {
                     (text::MUSIC, format!("{}%", s.music)),
                     (text::SOUND, format!("{}%", s.sound)),
                     (text::LANGUAGE, text::LANG_NAME.get().to_string()),
+                    (text::TARGET_NAMES, on_off(s.target_names).to_string()),
                     (text::PERF, on_off(s.perf).to_string()),
                 ];
                 let p = &mut self.painter;
                 p.text_mid(text::SETTINGS.get(), x + 30.0, 66.0, 28.0, Weight::Bold, INK);
-                let row_h = ((h - 220.0) / 10.0).min(56.0);
+                let row_h = ((h - 220.0) / rows.len() as f32).min(56.0);
                 for (k, (label, value)) in rows.iter().enumerate() {
                     let y = 96.0 + k as f32 * row_h;
                     let on = k == sel;
