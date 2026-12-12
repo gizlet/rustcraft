@@ -126,6 +126,44 @@ fn target_names_follow_the_closest_aimable_block_or_creature() {
 }
 
 #[test]
+fn select_taps_open_the_journal_and_holds_inspect_until_release() {
+    use crate::play::Open;
+    let mut g = world("inspect", Mode::Survival);
+    let mut pad = Pad::new();
+    let s = Settings { target_names: false, ..Settings::default() };
+    let mut step = |game: &mut Game, buttons: &[Button]| {
+        pad.hold(buttons, (0.0, 0.0));
+        game.frame(Some(&pad.c), &s, 1.0 / 60.0)
+    };
+    assert_eq!(step(&mut g, &[Button::Select]), None);
+    assert!(!g.inspecting());
+    assert_eq!(step(&mut g, &[]), Some(Open::Journal));
+    for _ in 0..30 {
+        assert_eq!(step(&mut g, &[Button::Select]), None);
+    }
+    assert!(g.inspecting());
+    assert_eq!(step(&mut g, &[]), None);
+    assert!(!g.inspecting());
+    // Switching screens cancels a pending short press.
+    step(&mut g, &[Button::Select]);
+    assert_eq!(step(&mut g, &[Button::Select, Button::Start]), Some(Open::Pause));
+    assert_eq!(step(&mut g, &[]), None);
+}
+
+#[test]
+fn block_tips_cover_the_catalog_and_follow_live_state() {
+    use crate::text::{block_use, AIM_CLOSER};
+    for id in 1..b::COUNT as u8 {
+        let tip = block_use(id, 0);
+        assert_ne!(tip, AIM_CLOSER, "missing tip for block {id}");
+        assert!(!tip.zh.is_empty() && !tip.en.is_empty());
+    }
+    assert_ne!(block_use(b::FARMLAND, 0), block_use(b::FARMLAND, 1));
+    assert_ne!(block_use(b::WHEAT, 2), block_use(b::WHEAT, 3));
+    assert_ne!(block_use(b::DOOR, 8), block_use(b::DOOR, 12));
+}
+
+#[test]
 fn digging_the_ground_drops_it_into_the_inventory() {
     let mut g = world("dig", Mode::Survival);
     let mut pad = Pad::new();

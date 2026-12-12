@@ -3,7 +3,7 @@
 //! screen is 720 units, the long side at least 960.
 
 use crate::art::{self, Tile};
-use crate::content::{self, it, Shape};
+use crate::content::{self, it, Shape, ToolKind};
 use crate::game::Game;
 use crate::inv::Stack;
 use crate::play::Aim;
@@ -173,6 +173,70 @@ pub fn panel(p: &mut Painter, x: f32, y: f32, w: f32, h: f32) {
     p.rect(x, y, w, h, 18.0, PANEL);
 }
 
+/// While Select is held, use the same live target as the outline. The tool
+/// requirement comes from the block definition and the actual mining check.
+fn inspect(p: &mut Painter, icons: &Icons, game: &Game, aim: Aim) {
+    let cx = p.w / 2.0;
+    let Some(name) = aim.name(game) else {
+        let msg = text::AIM_CLOSER.get();
+        let w = p.measure(msg, 20.0, Weight::Bold) + 36.0;
+        p.rect(cx - w / 2.0, 22.0, w, 44.0, 10.0, PANEL);
+        p.text_center(msg, cx, 44.0, 20.0, Weight::Bold, INK);
+        return;
+    };
+    let mut pick_name = None;
+    let (icon, tip, note, color) = match aim {
+        Aim::Block(hit) => {
+            let (x, y, z) = hit.pos;
+            let id = game.world.get(x, y, z);
+            let block = content::block(id);
+            let tip = text::block_use(id, game.world.state(x, y, z));
+            let (note, color) = if block.hardness < 0.0 {
+                (text::PERMANENT, BAD)
+            } else if game.creative() {
+                (text::CREATIVE_BREAK, DIM)
+            } else if block.tier > 0 {
+                let pick = content::tool_id(u16::from(block.tier - 1), ToolKind::Pick);
+                let color = if game.break_time(id).1 { INK } else { BAD };
+                pick_name = Some(content::item_name(pick));
+                (text::NEED_PICK, color)
+            } else if block.tool == ToolKind::Axe || content::is_leaves(id) {
+                (text::AXE_FAST, INK)
+            } else if block.tool == ToolKind::Shovel {
+                (text::SHOVEL_FAST, INK)
+            } else {
+                (text::BY_HAND, INK)
+            };
+            (Some(id), tip, note, color)
+        }
+        Aim::Mob(i, _) => {
+            let kind = game.ents.mobs[i].kind;
+            let (note, color) = if kind.hostile() { (text::HOSTILE, BAD) } else { (text::PASSIVE, INK) };
+            (None, text::creature_use(kind), note, color)
+        }
+        Aim::Nothing => return,
+    };
+    let mut header = p.measure(name.get(), 24.0, Weight::Bold) + p.measure(note.get(), 20.0, Weight::Bold) + 128.0;
+    if let Some(pick) = pick_name {
+        header += p.measure(pick, 20.0, Weight::Bold) + 8.0;
+    }
+    let width = (p.measure(tip.get(), 20.0, Weight::Regular) + 48.0).max(header).max(500.0);
+    let x = cx - width / 2.0;
+    p.rect(x, 20.0, width, 98.0, 12.0, PANEL);
+    let mut left = x + 22.0;
+    if let Some(id) = icon {
+        icons.draw(p, id as u16, left, 30.0, 36.0, 1.0);
+        left += 46.0;
+    }
+    p.text_mid(name.get(), left, 48.0, 24.0, Weight::Bold, GOLD);
+    let mut right = x + width - 22.0;
+    if let Some(pick) = pick_name {
+        right -= p.text_right(pick, right, 48.0, 20.0, Weight::Bold, color) + 8.0;
+    }
+    p.text_right(note.get(), right, 48.0, 20.0, Weight::Bold, color);
+    p.text_mid(tip.get(), x + 22.0, 89.0, 20.0, Weight::Regular, INK);
+}
+
 /// The in-game overlay.
 pub fn hud(p: &mut Painter, icons: &Icons, game: &Game, aim: Aim, fps: f32, frame_ms: f32, settings: &Settings) {
     let Some(renderer) = &game.renderer else { return };
@@ -200,12 +264,21 @@ pub fn hud(p: &mut Painter, icons: &Icons, game: &Game, aim: Aim, fps: f32, fram
     p.rect(cx - 12.0, cy - 2.0, 24.0, 4.0, 1.0, rgba(0xFFFFFF, 220));
     p.rect(cx - 2.0, cy - 12.0, 4.0, 24.0, 1.0, rgba(0xFFFFFF, 220));
     // Leave the crosshair clear and keep the target separate from the held item.
-    if settings.target_names {
+    let inspecting = game.inspecting();
+    if inspecting {
+        inspect(p, icons, game, aim);
+    } else if settings.target_names {
         if let Some(name) = aim.name(game) {
             let label = name.get();
-            let width = p.measure(label, 24.0, Weight::Bold) + 36.0;
+            let hint = text::HOLD_SELECT.get();
+            let show_hint = !settings.perf && game.toasts.is_empty();
+            let extra = if show_hint { p.measure(hint, 18.0, Weight::Regular) + 18.0 } else { 0.0 };
+            let width = p.measure(label, 24.0, Weight::Bold) + 36.0 + extra;
             p.rect(cx - width / 2.0, 22.0, width, 44.0, 10.0, rgba(0x14121C, 205));
-            p.text_center(label, cx, 44.0, 24.0, Weight::Bold, INK);
+            p.text_center(label, cx - extra / 2.0, 44.0, 24.0, Weight::Bold, INK);
+            if show_hint {
+                p.text_right(hint, cx + width / 2.0 - 18.0, 44.0, 18.0, Weight::Regular, GOLD);
+            }
         }
     }
     // Hotbar.
@@ -265,7 +338,7 @@ pub fn hud(p: &mut Painter, icons: &Icons, game: &Game, aim: Aim, fps: f32, fram
         p.rect(cx - 30.0, cy + 26.0, 60.0 * k, 6.0, 3.0, if k >= 1.0 { GOLD } else { INK });
     }
     // Toasts.
-    let mut ty = 20.0;
+    let mut ty = if inspecting { 132.0 } else { 20.0 };
     for t in game.toasts.iter().take(3) {
         let a = (t.life.min(0.4) / 0.4).min(1.0);
         p.opacity = a;
@@ -303,9 +376,10 @@ pub fn hud(p: &mut Painter, icons: &Icons, game: &Game, aim: Aim, fps: f32, fram
             format!("x {:.1}  y {:.1}  z {:.1}", pos.x, pos.y, pos.z),
             format!("{:?}  {}", crate::gen::biome(game.info.seed, pos.x as i32, pos.z as i32), text::fill(text::DAY_N.get(), &[&game.day_number()])),
         ];
-        p.rect(10.0, 10.0, 360.0, 22.0 * lines.len() as f32 + 16.0, 8.0, rgba(0x000000, 150));
+        let top = if inspecting { 132.0 } else { 10.0 };
+        p.rect(10.0, top, 360.0, 22.0 * lines.len() as f32 + 16.0, 8.0, rgba(0x000000, 150));
         for (i, l) in lines.iter().enumerate() {
-            p.text_mid(l, 20.0, 30.0 + i as f32 * 22.0, 17.0, Weight::Regular, INK);
+            p.text_mid(l, 20.0, top + 20.0 + i as f32 * 22.0, 17.0, Weight::Regular, INK);
         }
     }
 }

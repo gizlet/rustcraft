@@ -21,11 +21,11 @@ Install it from the Gizlet Store or choose [Play online](https://gizlet.io/play/
 | L3 | Sprint on or off | | |
 | R3 | First or third person | | |
 | Start | Pause | | P |
-| Select | Journal | | O |
+| Select | Tap for the journal, hold to inspect the target | | O |
 
 Every key and button goes through [gizlet-device-input](https://github.com/gizlet/device-input), so the player's mapping in the Launchers applies; the keyboard column is its defaults. The game does not use the mouse.
 
-Aim at a block or creature within reach to see its name at the top of the screen. To hide the label, turn off **Settings → Show target names**.
+Aim at a nearby block or creature to see its name. Hold **Select** (default keyboard **O**) to see what it does and which tool to use. Move your aim to inspect another target, then release to dismiss. This works even with **Settings → Show target names** turned off.
 
 ## Building
 

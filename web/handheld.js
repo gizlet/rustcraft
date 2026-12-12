@@ -109,7 +109,11 @@ function showError(reason) {
   status.textContent = `Could not start Rustcraft: ${reason}`;
 }
 // The Store player owns the focus and hands over its saves before the game starts.
-input.ready.then(() => {
+input.ready.then(async () => {
+  // A hidden player can start at zero size. WASM needs the first measured viewport.
+  if (!window.gizletViewport) {
+    await new Promise(resolve => window.addEventListener("gizlet:resize", resolve, { once: true }));
+  }
   globalThis.Module = {
     canvas: screen,
     onRuntimeInitialized() {

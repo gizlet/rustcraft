@@ -143,6 +143,16 @@ pub const SOUND: Text = t("音效音量", "Sound volume");
 pub const LANGUAGE: Text = t("语言", "Language");
 pub const LANG_NAME: Text = t("简体中文", "English");
 pub const TARGET_NAMES: Text = t("准星名称提示", "Show target names");
+pub const HOLD_SELECT: Text = t("长按 Select 查看", "Hold Select for info");
+pub const AIM_CLOSER: Text = t("请对准近处的方块或生物", "Aim at a nearby block or creature");
+pub const PERMANENT: Text = t("无法挖掘", "Unbreakable");
+pub const CREATIVE_BREAK: Text = t("创造模式 · 立即破坏", "Creative · Instant break");
+pub const NEED_PICK: Text = t("采集至少需要", "Minimum tool");
+pub const AXE_FAST: Text = t("用斧头更快", "Faster with an axe");
+pub const SHOVEL_FAST: Text = t("用铲子更快", "Faster with a shovel");
+pub const BY_HAND: Text = t("可徒手破坏", "Break by hand");
+pub const PASSIVE: Text = t("温和生物", "Passive");
+pub const HOSTILE: Text = t("敌对生物", "Hostile");
 pub const PERF: Text = t("性能面板", "Performance panel");
 pub const ON: Text = t("开", "On");
 pub const OFF: Text = t("关", "Off");
@@ -155,3 +165,69 @@ pub const NEED_BENCH: Text = t("需要工作台", "Needs a workbench");
 pub const DRAW_BOW: Text = t("拉弓", "Draw");
 pub const QUIT_HINT: Text = t("按 FN 退出游戏", "Press FN to quit");
 pub const KEYBOARD_HINT: Text = t("改名：方向键选字，A 输入，B 删除，Start 完成", "Rename: D-pad picks, A types, B deletes, Start finishes");
+
+/// One practical tip for each block, using the state of the targeted cell.
+pub fn block_use(id: u8, state: u8) -> Text {
+    use crate::content::b::*;
+    match id {
+        STONE => t("采集得到碎石，可用来做石制工具和熔炉。", "Drops cobblestone for stone tools and furnaces."),
+        GRASS | SNOWY_GRASS | DIRT => t("清空上方，手持锄头按 L2 开垦成耕地。", "Clear the space above, then use a hoe with L2 to till it."),
+        SAND => t("放进熔炉烧成玻璃，也能用 4 个沙子合成砂岩。", "Smelt into glass or craft 4 sand into sandstone."),
+        GRAVEL => t("采集时有一成概率得到燧石。", "Mining gravel has a 10% chance to yield flint."),
+        SNOW => t("用来铺雪地或搭建白色屋顶。", "Build a snowy path or a white roof."),
+        ICE => t("生存模式下打破冰会留下水。", "Breaking ice in Survival leaves water behind."),
+        BEDROCK => t("位于世界底部，无法继续向下挖。", "The bottom of the world. You cannot dig any deeper."),
+        WATER => t("能灌溉附近的耕地，用空桶可以取水。", "Hydrates nearby farmland. Scoop up a source with a bucket."),
+        LAVA => t("触碰会着火。装进桶后可作为熔炉燃料。", "Burns on contact. A lava bucket can fuel a furnace."),
+        COBBLE => t("用 8 个碎石合成熔炉，也可以烧成石头。", "Craft 8 into a furnace or smelt into stone."),
+        CLAY => t("采集得到 4 个黏土球，放进熔炉烧成砖。", "Drops 4 clay balls. Smelt them into bricks."),
+        LOG_OAK | LOG_BIRCH | LOG_PINE => t("打开背包可合成 4 块木板，也能放进熔炉烧成煤。", "Craft into 4 planks in your inventory or smelt into coal."),
+        LEAVES_OAK => t("有机会掉落橡树苗和苹果。", "May drop oak saplings and apples."),
+        LEAVES_BIRCH | LEAVES_PINE => t("有机会掉落树苗。移除附近的原木后树叶会逐渐消失。", "May drop saplings. Natural leaves decay away from logs."),
+        PLANKS_OAK | PLANKS_BIRCH | PLANKS_PINE => t("用 2 块木板合成木棍，4 块合成工作台。", "Use 2 planks for sticks or 4 for a workbench."),
+        ORE_COAL => t("掉落的煤能合成火把，也能在熔炉里烧炼 8 件物品。", "Coal makes torches and fuels 8 furnace smelts."),
+        ORE_COPPER => t("在熔炉中炼成铜锭，可制作铜制工具。", "Smelt into copper ingots to make copper tools."),
+        ORE_IRON => t("在熔炉中炼成铁锭，可制作工具、护甲和桶。", "Smelt into iron ingots for tools, armor and buckets."),
+        ORE_GOLD => t("在熔炉中炼成金锭，可用来制作晶石工具。", "Smelt into gold ingots for crystal tools."),
+        ORE_CRYSTAL => t("采集得到晶石，可制作晶石工具和护甲。", "Drops crystals for tools and armor."),
+        WORKBENCH => t("按 L2 打开工作台，合成工具、护甲和家具。", "Press L2 to craft tools, armor and furniture."),
+        FURNACE => t("按 L2 打开熔炉，放入原料和燃料来炼矿或烤食物。", "Press L2 and add fuel to smelt ore or cook food."),
+        CHEST => t("按 L2 存取物品。箱子有 27 格，拆掉后物品会掉出来。", "Press L2 for 27 storage slots. Breaking it spills the contents."),
+        GLASS => t("用来做透光的窗户。打碎后不会掉落玻璃。", "Build windows that let light through. Glass breaks without drops."),
+        STONEBRICK => t("用来砌墙，也能合成石台阶或苔石砖。", "Build walls or craft stone slabs and mossy bricks."),
+        BRICK | MOSSBRICK | SANDSTONE | BASALT => t("可用来砌墙、铺路或搭建地基。", "Build walls, paths or foundations."),
+        LAMP => t("能照亮四周，可直接嵌进墙壁或地板。", "Lights its surroundings. Set it into a wall or floor."),
+        WOOL | WOOL_GREY | WOOL_BROWN | WOOL_BLACK => t("任意颜色的羊毛 3 块加木板 3 块，可以在工作台做床。", "Craft a bed with 3 wool of any color and 3 planks."),
+        FARMLAND if state & 1 != 0 => t("土壤湿润，小麦长得更快。拿种子对准顶面按 L2 播种。", "Wet soil speeds growth. Use seeds on top with L2."),
+        FARMLAND => t("土壤干燥。在 4 格内引水灌溉，手持种子按 L2 播种。", "Dry soil. Bring water within 4 blocks and use seeds with L2."),
+        TORCH => t("放在地面或墙上照明，减少暗处出现的怪物。", "Light up floors or walls to keep monsters from spawning."),
+        LADDER => t("贴着梯子按住跳跃键往上爬，按住潜行键停在原处。", "Hold jump to climb up or sneak to stay in place."),
+        DOOR if state & 4 != 0 => t("门开着。按 L2 关门。", "Open. Press L2 to close the door."),
+        DOOR => t("门关着。按 L2 开门。", "Closed. Press L2 to open the door."),
+        FENCE => t("可围出牧场。栅栏高一格半，普通跳跃翻不过去。", "Build a pen. Fences stand one and a half blocks tall."),
+        BED => t("夜间附近没有怪物时按 L2 入睡，并设置重生点。", "Press L2 at night to sleep and set your spawn when safe."),
+        SLAB_STONE | SLAB_WOOD => t("半格高，适合铺台阶和屋檐。", "A half-height block for steps and eaves."),
+        TALL_GRASS => t("打掉高草有机会得到小麦种子，可种在耕地上。", "May drop wheat seeds to plant on farmland."),
+        DAISY | BLUEBELL | EMBER => t("可采下移植到草方块、泥土或耕地上。", "Pick and replant on grass, dirt or farmland."),
+        SAP_OAK | SAP_BIRCH | SAP_PINE => t("种在土上，留出上方空间和充足的日光就能长成树。", "Plant in soil with daylight and room above to grow a tree."),
+        WHEAT if state & 3 == 3 => t("小麦已成熟。按 R2 收获小麦和种子。", "Ripe. Press R2 to harvest wheat and seeds."),
+        WHEAT => t("小麦还没成熟，现在只会掉种子。保持光照和土壤湿润。", "Unripe. Only seeds drop now. Keep the soil lit and watered."),
+        CACTUS => t("沙漠植物，可以用来布置庭院。", "A desert plant for decorating a garden."),
+        GOLD_BLOCK => t("可在背包里拆成 9 个金锭。", "Craft back into 9 gold ingots in your inventory."),
+        IRON_BLOCK => t("可在背包里拆成 9 个铁锭。", "Craft back into 9 iron ingots in your inventory."),
+        CRYSTAL_BLOCK => t("由 9 个晶石合成，放置后会发出微光。", "Crafted from 9 crystals. Gives off a soft glow."),
+        DEAD_BUSH => t("打掉枯灌木能得到木棍。", "Break the bush for a stick."),
+        _ => AIM_CLOSER,
+    }
+}
+
+pub fn creature_use(kind: crate::mobs::Kind) -> Text {
+    use crate::mobs::Kind::*;
+    match kind {
+        Puffbird | Hornox => t("手持小麦可以吸引它，按 L2 喂食两只成年的同类可繁殖。", "Lure with wheat. Feed two adults of the same kind with L2."),
+        Fluffle => t("手持剪刀，对准长出羊毛的成年毛团按 L2 剪毛。", "Use shears with L2 on a woolly adult to collect wool."),
+        Mossling => t("常在夜间出没，阳光下会燃烧。", "Comes out at night and burns in sunlight."),
+        Shardmite => t("出没在深洞中，掉落的晶屑可合成晶石。", "Lives in deep caves. Its shards can be crafted into crystals."),
+        Wisp => t("夜里在空中游荡，掉落的萤粉可以合成萤灯。", "Floats at night. Use its glowdust to craft glow lamps."),
+    }
+}
