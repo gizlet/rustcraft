@@ -200,7 +200,8 @@ fn main() {
     let mut seed_text: Vec<&str> = vec![include_str!("text.rs"), include_str!("content.rs"), include_str!("mobs.rs")];
     seed_text.push("←→ ×°%");
     let fonts = Fonts::new(seed_text);
-    let painter = Painter::new(fonts, Theme::dark());
+    let mut painter = Painter::new(fonts, Theme::dark());
+    hud::prewarm_targets(&mut painter);
     let audio = audio::Audio::new(capture.is_none() && !bench && std::env::var("RUSTCRAFT_MUTE").map_or(true, |v| v != "1"));
     #[cfg(target_os = "emscripten")]
     let workers = 1;
@@ -309,7 +310,9 @@ fn draw_frame(app: &mut App, target: &mut Option<(ffi::RenderTexture2D, i32, i32
             r.upload(g.player.eye(), 4);
         }
     }
-    app.painter.resize();
+    if app.painter.resize() {
+        hud::prewarm_targets(&mut app.painter);
+    }
     app.painter.begin_frame();
     app.painter.time = time as f64;
     unsafe {
