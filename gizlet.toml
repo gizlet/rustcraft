@@ -1,5 +1,5 @@
 id = "io.gizlet.rustcraft"
-version = "1.0.4"
+version = "1.0.5"
 name = "Rustcraft"
 kind = "app"
 category = "game"
