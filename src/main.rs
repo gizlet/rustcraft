@@ -192,7 +192,7 @@ fn main() {
     // normal attribute while initializing additional batches on this backend.
     #[cfg(not(target_os = "emscripten"))]
     let batch = unsafe {
-        let mut batch = Box::new(ffi::rlLoadRenderBatch(24, 4096));
+        let mut batch = Box::new(rayui::paint::load_render_batch(24, 4096));
         ffi::rlSetRenderBatchActive(batch.as_mut());
         batch
     };
